@@ -1,0 +1,24 @@
+# Runs on its own, next to anything else on the server. It only uses the one port below.
+name: dude
+services:
+  dude:
+    build: .
+    image: dude-app:latest
+    container_name: dude-app
+    restart: unless-stopped
+    ports:
+      - "${DUDE_PORT:-8090}:8080"
+    env_file: [.env]             # PUBLIC_URL, GOOGLE_CLIENT_ID/SECRET, SMTP_* and MAIL_FROM_EMAIL (see README)
+    volumes:
+      - dude-data:/data          # your workspace data and daily backups live here
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 1
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+volumes:
+  dude-data:
