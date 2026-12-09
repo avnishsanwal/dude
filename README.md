@@ -2,7 +2,7 @@
 
 <img src="docs/assets/hero.png" alt="Dude by DudeHub — tasks, projects and attendance with AI agents built in" width="100%">
 
-# Dude · DudeHub Projects
+# Dude
 
 **The open-source project OS for teams that move fast.**<br>
 Tasks that time themselves, live attendance, private projects, team reports and an MCP server that lets Claude, ChatGPT and Cursor work inside your workspace.
@@ -212,7 +212,7 @@ The integration goes through the CRM's own MCP API, so neither app needs to shar
 ### Install
 
 ```bash
-git clone https://github.com/avnishsanwal/dudehub-projects.git /opt/dude
+git clone https://github.com/avnishsanwal/dude.git /opt/dude
 cd /opt/dude
 cp .env.example .env      # set PUBLIC_URL at minimum
 sh install.sh
@@ -274,8 +274,8 @@ Inside the container, `DATA_DIR` (default `/data`) holds every workspace, file a
 You only need **Node.js 22** (see `.nvmrc`). There's no build step and no framework.
 
 ```bash
-git clone https://github.com/avnishsanwal/dudehub-projects.git
-cd dudehub-projects
+git clone https://github.com/avnishsanwal/dude.git
+cd dude
 npm install
 PUBLIC_URL=http://localhost:8080 npm start
 ```
@@ -319,7 +319,7 @@ The deep dive is in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 ## 🗂 Project structure
 
 ```text
-dudehub-projects/
+dude/
 ├── app/                    # The web app: one HTML file, icons, service worker, manifest
 │   └── index.html
 ├── server/

@@ -14,8 +14,8 @@ Security problems should **not** go in public issues; see [SECURITY.md](SECURITY
 ## Development setup
 
 ```bash
-git clone https://github.com/<you>/dudehub-projects.git
-cd dudehub-projects
+git clone https://github.com/<you>/dude.git
+cd dude
 npm install
 PUBLIC_URL=http://localhost:8080 npm start
 ```

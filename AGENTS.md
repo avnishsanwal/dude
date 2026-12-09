@@ -1,6 +1,6 @@
 # Guide for AI coding agents
 
-This file tells AI coding agents (Claude Code, Codex, Cursor and others) how to work on this repository.
+This file tells AI coding agents how to work on this repository. Human contributors may find it a useful summary too.
 
 ## What this is
 

@@ -1,5 +1,5 @@
 {
-  "name": "dudehub-projects",
+  "name": "dude",
   "version": "1.0.0",
   "description": "DudeHub Projects (Dude): tasks with timers, projects, attendance and team reports for growing companies, with an MCP server for AI assistants.",
   "license": "AGPL-3.0-only",
@@ -18,10 +18,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/avnishsanwal/dudehub-projects.git"
+    "url": "https://github.com/avnishsanwal/dude.git"
   },
   "bugs": {
-    "url": "https://github.com/avnishsanwal/dudehub-projects/issues"
+    "url": "https://github.com/avnishsanwal/dude/issues"
   },
   "keywords": [
     "project-management",

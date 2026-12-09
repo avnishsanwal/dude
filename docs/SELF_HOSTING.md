@@ -12,7 +12,7 @@
 ## 1. Install
 
 ```bash
-git clone https://github.com/avnishsanwal/dudehub-projects.git /opt/dude
+git clone https://github.com/avnishsanwal/dude.git /opt/dude
 cd /opt/dude
 cp .env.example .env
 nano .env            # set PUBLIC_URL, and optionally Google and SMTP

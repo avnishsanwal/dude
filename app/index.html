@@ -568,11 +568,10 @@ const DEPTS={};
 let SQUADS=[];
 let JOINREQ=[];
 const WS={name:'',domain:'',tz:'Asia/Kolkata',days:['Mon','Tue','Wed','Thu','Fri'],
- ai:{on:false,prov:'anthropic',model:'',base:'',hint:''},
+ ai:{on:false,prov:'',model:'',base:'',hint:''},
  mail:{method:'',google:'',ms:'',smtp:{preset:'custom',host:'',port:'587',sec:'starttls',user:'',passSet:false},fromName:'',fromEmail:'',replyTo:'',send:{invite:true,join:true,reset:true,daily:false,monthly:true,dotm:true}},
  join:{on:false,domains:'',approve:true},
  wa:{connected:false,name:'',number:'',pnid:'',hint:'',up:{morning:{on:true,time:'09:00'},evening:{on:true,time:'18:30'},assign:{on:true},overdue:{on:true},checkin:{on:false},lead:{on:true,time:'10:00'}}}};
-const AIP=[['anthropic','Anthropic','Claude models','e.g. claude-sonnet-5-5',0],['openai','OpenAI','GPT models','e.g. gpt-4o',0],['google','Google','Gemini models','e.g. gemini-2.5-flash',0],['mistral','Mistral','Mistral models','e.g. mistral-large-latest',0],['groq','Groq','Fast open models','e.g. llama-3.3-70b-versatile',0],['deepseek','DeepSeek','DeepSeek models','e.g. deepseek-chat',0],['xai','xAI','Grok models','e.g. grok-3',0],['openrouter','OpenRouter','Many models, one key','e.g. anthropic/claude-sonnet-5-5',0],['azure','Azure OpenAI','Your Azure deployment','Your deployment name',1],['ollama','Ollama','Local, no key needed','e.g. llama3.1',2],['custom','Custom','Any OpenAI-compatible API','Model name',1]];
 const SMTPP={custom:['','587','starttls','Custom server'],gmail:['smtp.gmail.com','587','starttls','Gmail (app password)'],outlook:['smtp.office365.com','587','starttls','Outlook / Microsoft 365'],zoho:['smtp.zoho.com','465','ssl','Zoho Mail'],sendgrid:['smtp.sendgrid.net','587','starttls','SendGrid'],ses:['email-smtp.us-east-1.amazonaws.com','587','starttls','Amazon SES'],mailgun:['smtp.mailgun.org','587','starttls','Mailgun'],brevo:['smtp-relay.brevo.com','587','starttls','Brevo']};
 const SRV={mail:false,mailFrom:'',signup:true,wsId:'',mcpUrl:'',crm:false,platform:false};const mailOn=()=>SRV.mail;
 const mailVia=()=>SRV.mailFrom;
