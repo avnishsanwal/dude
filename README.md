@@ -15,6 +15,12 @@ Tasks that time themselves, live attendance, private projects, team reports and 
 
 [**Live app**](https://project.dudehub.in) · [**Self-host in 60 seconds**](#-self-hosting) · [**Connect your AI**](docs/MCP.md) · [**Architecture**](docs/ARCHITECTURE.md) · [**Contribute**](CONTRIBUTING.md)
 
+<br>
+
+<img src="docs/assets/demo.gif" alt="20-second tour: a task timer starting, the task drawer, attendance, Dude AI creating a task and the MCP settings" width="100%">
+
+<sub>▲ 20 seconds of the real app: timers, attendance, Dude AI and the built-in MCP server</sub>
+
 </div>
 
 ---
