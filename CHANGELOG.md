@@ -1,5 +1,13 @@
 # Changelog
 
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com), and versions follow [Semantic Versioning](https://semver.org).
+
+## Unreleased
+
+### Changed
+- Dude is now open source under the AGPL-3.0 license.
+- New README with a feature tour, plus guides for architecture, self-hosting and MCP, contributor docs, issue templates and CI.
+
 ## 1.0.0 (2026-12-09)
 
 ### Added

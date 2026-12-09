@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint and smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: Syntax-check the web app
+        run: |
+          node -e "const h=require('fs').readFileSync('app/index.html','utf8');const s=[...h.matchAll(/<script(?![^>]*src)[^>]*>([\s\S]*?)<\/script>/g)].map(m=>m[1]).join('\n;\n');require('fs').writeFileSync('/tmp/app.js',s)"
+          node --check /tmp/app.js
+      - name: Start the server and hit the health check
+        run: |
+          PORT=8080 DATA_DIR=$RUNNER_TEMP/data PUBLIC_URL=http://localhost:8080 node server/server.js &
+          for i in $(seq 1 20); do curl -fs http://localhost:8080/healthz && exit 0; sleep 0.5; done
+          exit 1
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: dude-app:ci

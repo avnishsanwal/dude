@@ -1,0 +1,158 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;800;900&family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--c:#2ef2ff;--m:#ff3df2;--v:#8b5cff;--g:#3dff9e;--bg:#05060d}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#000;font-family:'Space Grotesk',sans-serif;color:#e8f4ff}
+.frame{position:relative;overflow:hidden;background:var(--bg);margin-bottom:40px}
+.mono{font-family:'JetBrains Mono',monospace}
+.orb{font-family:Orbitron,sans-serif}
+/* shared sci-fi layers */
+.grid{position:absolute;left:-20%;right:-20%;bottom:-10%;height:62%;transform:perspective(600px) rotateX(62deg);transform-origin:bottom;
+ background-image:linear-gradient(rgba(46,242,255,.35) 1px,transparent 1px),linear-gradient(90deg,rgba(46,242,255,.35) 1px,transparent 1px);background-size:56px 56px;
+ mask-image:linear-gradient(to top,#000 10%,transparent 85%);-webkit-mask-image:linear-gradient(to top,#000 10%,transparent 85%)}
+.glowA{position:absolute;width:900px;height:900px;border-radius:50%;filter:blur(120px);opacity:.55}
+.scan{position:absolute;inset:0;background:repeating-linear-gradient(to bottom,rgba(255,255,255,.035) 0 1px,transparent 1px 4px);pointer-events:none;mix-blend-mode:overlay}
+.noise{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.75));pointer-events:none}
+.stars{position:absolute;inset:0;background-image:radial-gradient(1px 1px at 20% 30%,#fff8,transparent),radial-gradient(1px 1px at 70% 20%,#fff6,transparent),radial-gradient(1.5px 1.5px at 40% 70%,#9ff8,transparent),radial-gradient(1px 1px at 85% 60%,#fff7,transparent),radial-gradient(1px 1px at 10% 80%,#fff5,transparent),radial-gradient(1px 1px at 55% 45%,#fff5,transparent),radial-gradient(1.2px 1.2px at 92% 12%,#f9f8,transparent);background-size:420px 300px}
+.tag{display:inline-flex;align-items:center;gap:10px;padding:8px 16px;border:1px solid rgba(46,242,255,.5);border-radius:999px;color:var(--c);font-size:15px;letter-spacing:.18em;text-transform:uppercase;background:rgba(46,242,255,.06);box-shadow:0 0 24px rgba(46,242,255,.25) inset}
+.tag i{width:8px;height:8px;border-radius:50%;background:var(--g);box-shadow:0 0 12px var(--g)}
+.neon{color:#fff;text-shadow:0 0 6px rgba(255,255,255,.8),0 0 22px var(--c),0 0 48px rgba(46,242,255,.6),0 0 90px rgba(139,92,255,.5)}
+.grad{background:linear-gradient(90deg,var(--c),var(--v) 55%,var(--m));-webkit-background-clip:text;background-clip:text;color:transparent}
+.hud{position:absolute;border:1px solid rgba(46,242,255,.45);border-radius:14px;background:linear-gradient(160deg,rgba(14,22,44,.82),rgba(8,10,24,.72));backdrop-filter:blur(6px);box-shadow:0 0 0 1px rgba(255,255,255,.04) inset,0 0 40px rgba(46,242,255,.18),0 30px 60px rgba(0,0,0,.6)}
+.hud:before,.hud:after{content:"";position:absolute;width:18px;height:18px;border:2px solid var(--c)}
+.hud:before{top:-2px;left:-2px;border-right:0;border-bottom:0;border-radius:14px 0 0 0}
+.hud:after{bottom:-2px;right:-2px;border-left:0;border-top:0;border-radius:0 0 14px 0}
+.lbl{font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:#7fa9c9}
+.screen{position:absolute;border-radius:18px;overflow:hidden;border:1px solid rgba(46,242,255,.55);box-shadow:0 0 0 6px rgba(46,242,255,.06),0 0 80px rgba(46,242,255,.35),0 0 160px rgba(139,92,255,.35),0 60px 120px rgba(0,0,0,.8)}
+.screen img{display:block;width:100%}
+.screen:after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,rgba(255,255,255,.10),transparent 35%);pointer-events:none}
+.line{position:absolute;height:2px;background:linear-gradient(90deg,transparent,var(--c),transparent);box-shadow:0 0 12px var(--c)}
+.chip{display:inline-block;padding:4px 10px;border-radius:8px;font-size:13px;border:1px solid}
+</style></head><body>
+
+<!-- ============ HERO 1600x800 ============ -->
+<div class="frame" id="hero" style="width:1600px;height:800px">
+ <div class="stars"></div>
+ <div class="glowA" style="left:-250px;top:-300px;background:#1a5bff"></div>
+ <div class="glowA" style="right:-300px;top:-200px;background:#b026ff;opacity:.45"></div>
+ <div class="glowA" style="left:500px;bottom:-650px;background:#00e5ff;opacity:.35"></div>
+ <div class="grid"></div>
+ <div style="position:absolute;left:90px;top:120px;width:640px">
+  <div class="tag mono"><i></i>Project OS · v1.0 online</div>
+  <h1 class="orb neon" style="font-size:128px;font-weight:900;letter-spacing:.06em;margin-top:30px;line-height:1">DUDE</h1>
+  <div class="orb grad" style="font-size:30px;font-weight:800;letter-spacing:.32em;margin-top:14px">BY DUDEHUB</div>
+  <p style="font-size:27px;line-height:1.45;margin-top:34px;color:#cfe6ff">Tasks, projects and attendance for teams that move fast, with <span style="color:var(--c)">AI agents</span> wired straight into the core.</p>
+  <div class="mono" style="margin-top:34px;display:flex;gap:12px;flex-wrap:wrap;font-size:15px">
+   <span class="chip" style="color:var(--c);border-color:rgba(46,242,255,.5)">⏱ auto timers</span>
+   <span class="chip" style="color:var(--g);border-color:rgba(61,255,158,.5)">◉ live attendance</span>
+   <span class="chip" style="color:var(--m);border-color:rgba(255,61,242,.5)">⟁ MCP for AI</span>
+   <span class="chip" style="color:#ffd36b;border-color:rgba(255,211,107,.5)">⬡ self-hosted</span>
+  </div>
+ </div>
+ <div class="screen" style="left:800px;top:120px;width:900px;transform:perspective(1800px) rotateY(-16deg) rotateX(6deg);transform-origin:left center"><img src="../screenshots/dashboard.png"></div>
+ <div class="hud" style="left:740px;top:560px;width:270px;padding:16px 18px">
+  <div class="lbl mono">Timer · APP-1</div>
+  <div class="orb" style="font-size:34px;font-weight:800;color:var(--g);text-shadow:0 0 18px var(--g);margin-top:6px">06:04:22</div>
+  <div style="font-size:14px;color:#9fc2dd;margin-top:4px">Offline mode for task timers</div>
+ </div>
+ <div class="hud" style="right:60px;top:70px;width:250px;padding:14px 18px">
+  <div class="lbl mono">Neural link</div>
+  <div style="font-size:16px;margin-top:8px;display:flex;align-items:center;gap:10px"><span style="width:10px;height:10px;border-radius:50%;background:var(--m);box-shadow:0 0 12px var(--m)"></span>AI agent connected</div>
+  <div class="mono" style="font-size:12px;color:#7fa9c9;margin-top:6px">/mcp · oauth 2.1 · pkce</div>
+ </div>
+ <div class="scan"></div><div class="noise"></div>
+</div>
+
+<!-- ============ MCP 1600x700 ============ -->
+<div class="frame" id="mcp" style="width:1600px;height:700px">
+ <div class="stars"></div>
+ <div class="glowA" style="left:450px;top:-250px;background:#8b5cff;opacity:.5"></div>
+ <div class="glowA" style="left:-300px;bottom:-500px;background:#00d0ff;opacity:.35"></div>
+ <svg width="1600" height="700" style="position:absolute;inset:0">
+  <defs><filter id="gl"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <linearGradient id="lg" x1="0" x2="1"><stop offset="0" stop-color="#2ef2ff"/><stop offset="1" stop-color="#ff3df2"/></linearGradient></defs>
+  <g fill="none" stroke="url(#lg)" stroke-width="2.4" filter="url(#gl)" opacity=".95">
+   <path d="M330 190 C 560 190, 600 350, 800 350"/><path d="M330 350 L 800 350"/><path d="M330 510 C 560 510, 600 350, 800 350"/>
+   <path d="M800 350 C 1000 350, 1040 190, 1230 190"/><path d="M800 350 L 1230 350"/><path d="M800 350 C 1000 350, 1040 510, 1230 510"/>
+  </g>
+  <g fill="#2ef2ff" filter="url(#gl)"><circle cx="560" cy="250" r="5"/><circle cx="600" cy="350" r="5"/><circle cx="560" cy="450" r="5"/><circle cx="1040" cy="250" r="5" fill="#ff3df2"/><circle cx="1010" cy="350" r="5" fill="#ff3df2"/><circle cx="1040" cy="450" r="5" fill="#ff3df2"/></g>
+  <circle cx="800" cy="350" r="150" fill="none" stroke="#2ef2ff" stroke-opacity=".25" stroke-dasharray="4 10"/>
+  <circle cx="800" cy="350" r="190" fill="none" stroke="#8b5cff" stroke-opacity=".2" stroke-dasharray="2 14"/>
+ </svg>
+ <div class="mono" style="position:absolute;left:0;right:0;top:40px;text-align:center"><span class="tag"><i></i>Model Context Protocol</span></div>
+ <!-- left: AI clients -->
+ <div class="hud" style="left:90px;top:150px;width:240px;padding:16px 20px"><div class="lbl mono">Client</div><div style="font-size:24px;font-weight:700;margin-top:4px">Claude</div></div>
+ <div class="hud" style="left:90px;top:310px;width:240px;padding:16px 20px"><div class="lbl mono">Client</div><div style="font-size:24px;font-weight:700;margin-top:4px">ChatGPT</div></div>
+ <div class="hud" style="left:90px;top:470px;width:240px;padding:16px 20px"><div class="lbl mono">Client</div><div style="font-size:24px;font-weight:700;margin-top:4px">Cursor · any agent</div></div>
+ <!-- core -->
+ <div style="position:absolute;left:680px;top:230px;width:240px;height:240px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle,#152a55 0%,#070a18 70%);border:2px solid var(--c);box-shadow:0 0 60px rgba(46,242,255,.6),0 0 140px rgba(139,92,255,.5),inset 0 0 50px rgba(46,242,255,.35)">
+  <div style="text-align:center"><div class="orb neon" style="font-size:52px;font-weight:900;letter-spacing:.08em">DUDE</div><div class="mono" style="color:var(--c);font-size:14px;letter-spacing:.2em;margin-top:6px">/mcp</div></div>
+ </div>
+ <!-- right: tools -->
+ <div class="hud" style="left:1230px;top:150px;width:300px;padding:16px 20px;border-color:rgba(255,61,242,.5)"><div class="lbl mono" style="color:#e9a6ff">Tools</div><div class="mono" style="font-size:17px;margin-top:6px">list_tasks · create_task<br>update_task</div></div>
+ <div class="hud" style="left:1230px;top:310px;width:300px;padding:16px 20px;border-color:rgba(255,61,242,.5)"><div class="lbl mono" style="color:#e9a6ff">Live data</div><div class="mono" style="font-size:17px;margin-top:6px">attendance_today<br>list_people · projects</div></div>
+ <div class="hud" style="left:1230px;top:470px;width:300px;padding:16px 20px;border-color:rgba(255,61,242,.5)"><div class="lbl mono" style="color:#e9a6ff">CRM bridge</div><div class="mono" style="font-size:17px;margin-top:6px">crm_search_leads<br>create_project_from_deal</div></div>
+ <div style="position:absolute;left:0;right:0;bottom:36px;text-align:center;font-size:22px;color:#bcd6ee">Connect once. Your AI works <span style="color:var(--c)">as you</span>, with <span style="color:var(--m)">your access</span>, nothing more.</div>
+ <div class="scan"></div><div class="noise"></div>
+</div>
+
+<!-- ============ ECOSYSTEM 1600x640 ============ -->
+<div class="frame" id="eco" style="width:1600px;height:640px">
+ <div class="stars"></div>
+ <div class="glowA" style="left:-200px;top:-400px;background:#00c2ff;opacity:.45"></div>
+ <div class="glowA" style="right:-200px;bottom:-500px;background:#ff2ed1;opacity:.35"></div>
+ <div class="grid" style="height:48%"></div>
+ <div class="mono" style="position:absolute;left:0;right:0;top:40px;text-align:center"><span class="tag"><i></i>The DudeHub ecosystem</span></div>
+ <div class="hud" style="left:150px;top:150px;width:470px;height:330px;padding:30px 34px">
+  <div class="lbl mono">Sell</div>
+  <div class="orb" style="font-size:44px;font-weight:900;margin-top:10px;color:#fff;text-shadow:0 0 22px var(--m)">CRM</div>
+  <div style="font-size:20px;color:#bcd6ee;margin-top:16px;line-height:1.5">Leads, deals and a pipeline. Every team its own workspace.</div>
+  <div class="mono" style="margin-top:22px;font-size:15px;color:#e9a6ff">LEAD-2026-000042 · Won · ₹1,20,000</div>
+ </div>
+ <div class="hud" style="right:150px;top:150px;width:470px;height:330px;padding:30px 34px">
+  <div class="lbl mono">Deliver</div>
+  <div class="orb" style="font-size:44px;font-weight:900;margin-top:10px;color:#fff;text-shadow:0 0 22px var(--c)">PROJECTS</div>
+  <div style="font-size:20px;color:#bcd6ee;margin-top:16px;line-height:1.5">Tasks with timers, attendance, reports and Dude of the Month.</div>
+  <div class="mono" style="margin-top:22px;font-size:15px;color:var(--g)">ACME-1 · Kickoff call · Done ✓</div>
+ </div>
+ <svg width="1600" height="640" style="position:absolute;inset:0"><defs><filter id="g2"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><linearGradient id="l2" x1="0" x2="1"><stop offset="0" stop-color="#ff3df2"/><stop offset="1" stop-color="#2ef2ff"/></linearGradient></defs>
+  <g filter="url(#g2)" fill="none" stroke="url(#l2)" stroke-width="3"><path d="M640 270 C 720 230, 880 230, 960 270"/><path d="M960 360 C 880 400, 720 400, 640 360" stroke-dasharray="10 8"/></g>
+  <polygon points="952,262 966,272 950,280" fill="#2ef2ff" filter="url(#g2)"/><polygon points="648,352 634,362 650,370" fill="#ff3df2" filter="url(#g2)"/>
+ </svg>
+ <div class="mono" style="position:absolute;left:640px;width:320px;top:198px;text-align:center;font-size:14px;color:var(--c)">won deal → new project</div>
+ <div class="mono" style="position:absolute;left:640px;width:320px;top:410px;text-align:center;font-size:14px;color:var(--m)">task done → note on lead</div>
+ <div style="position:absolute;left:0;right:0;bottom:44px;text-align:center;font-size:22px;color:#bcd6ee">Two tools, one brain. Your AI assistant can work across <span style="color:var(--m)">both</span>.</div>
+ <div class="scan"></div><div class="noise"></div>
+</div>
+
+<!-- ============ DIVIDER 1600x120 ============ -->
+<div class="frame" id="divider" style="width:1600px;height:90px;background:transparent">
+ <div class="line" style="left:80px;right:80px;top:44px"></div>
+ <div style="position:absolute;left:50%;top:30px;transform:translateX(-50%);width:30px;height:30px;border:2px solid var(--c);transform:translateX(-50%) rotate(45deg);box-shadow:0 0 18px var(--c);background:var(--bg)"></div>
+</div>
+
+<!-- ============ SELF-HOST 1600x560 ============ -->
+<div class="frame" id="deploy" style="width:1600px;height:560px">
+ <div class="stars"></div>
+ <div class="glowA" style="left:600px;top:-500px;background:#2b6bff;opacity:.45"></div>
+ <div class="hud" style="left:120px;top:90px;width:820px;height:380px;padding:0;overflow:hidden">
+  <div style="display:flex;gap:8px;padding:14px 18px;border-bottom:1px solid rgba(46,242,255,.25)"><i style="width:12px;height:12px;border-radius:50%;background:#ff5f56"></i><i style="width:12px;height:12px;border-radius:50%;background:#ffbd2e"></i><i style="width:12px;height:12px;border-radius:50%;background:#27c93f"></i><span class="mono" style="margin-left:12px;font-size:13px;color:#7fa9c9">root@your-server: /opt/dude</span></div>
+  <pre class="mono" style="padding:22px 26px;font-size:16.5px;line-height:1.75;color:#cfe6ff">
+<span style="color:var(--g)">$</span> git clone https://github.com/avnishsanwal/dudehub-projects /opt/dude
+<span style="color:var(--g)">$</span> cd /opt/dude && cp .env.example .env
+<span style="color:var(--g)">$</span> sh install.sh
+<span style="color:#7fa9c9">  ▸ building image ............... done</span>
+<span style="color:#7fa9c9">  ▸ starting dude-app ............ healthy</span>
+<span style="color:var(--c);text-shadow:0 0 10px var(--c)">  ✓ Dude is running → http://your-server:8090</span></pre>
+ </div>
+ <div style="position:absolute;left:1010px;top:110px;width:500px">
+  <div class="orb neon" style="font-size:54px;font-weight:900;line-height:1.05">UP IN<br>60 SECONDS</div>
+  <p style="font-size:22px;color:#bcd6ee;margin-top:24px;line-height:1.5">One container. 256&nbsp;MB of RAM. Non-root, read-only, and it never touches anything else on your server.</p>
+  <div class="mono" style="margin-top:24px;display:flex;gap:10px;flex-wrap:wrap;font-size:14px"><span class="chip" style="color:var(--c);border-color:rgba(46,242,255,.5)">Docker</span><span class="chip" style="color:var(--g);border-color:rgba(61,255,158,.5)">Node.js 22</span><span class="chip" style="color:var(--m);border-color:rgba(255,61,242,.5)">1 dependency</span></div>
+ </div>
+ <div class="scan"></div><div class="noise"></div>
+</div>
+</body></html>

@@ -1,9 +1,8 @@
 {
   "name": "dudehub-projects",
   "version": "1.0.0",
-  "private": true,
   "description": "DudeHub Projects (Dude): tasks with timers, projects, attendance and team reports for growing companies, with an MCP server for AI assistants.",
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "author": "DudeHub Digital",
   "homepage": "https://project.dudehub.in",
   "main": "server/server.js",
@@ -11,6 +10,29 @@
     "start": "node server/server.js",
     "check": "node --check server/server.js && node --check server/core.js && node --check server/mcp.js && node --check server/tasks.js && node --check server/crm.js && node --check server/mail.js && node --check server/pages.js"
   },
-  "engines": { "node": ">=20" },
-  "dependencies": { "nodemailer": "6.9.16" }
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "nodemailer": "6.9.16"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/avnishsanwal/dudehub-projects.git"
+  },
+  "bugs": {
+    "url": "https://github.com/avnishsanwal/dudehub-projects/issues"
+  },
+  "keywords": [
+    "project-management",
+    "task-tracker",
+    "time-tracking",
+    "attendance",
+    "mcp",
+    "model-context-protocol",
+    "self-hosted",
+    "ai-agents",
+    "kanban",
+    "open-source"
+  ]
 }
