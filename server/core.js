@@ -36,6 +36,25 @@ function saveWs(w, now) {
   if (now) atomicWrite(f, w.d); else w.timer = setTimeout(() => atomicWrite(f, w.d), 300);
 }
 function save(now) { saveWs(ctx().ws, now); saveDir(now); }
+
+// removes a whole company: its file moves to backups/deleted/, and every email, session, link and AI sign-in goes
+function deleteWorkspace(id) {
+  const w = WS.get(id);
+  if (!w) return false;
+  clearTimeout(w.timer);
+  const keep = path.join(DATA_DIR, 'backups', 'deleted');
+  fs.mkdirSync(keep, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  atomicWrite(path.join(keep, `${id}-${stamp}.json`), w.d);
+  fs.rmSync(path.join(WS_DIR, id + '.json'), { force: true });
+  fs.rmSync(path.join(DATA_DIR, 'files', id), { recursive: true, force: true });
+  for (const [e, ws] of Object.entries(DIR.emails)) if (ws === id) delete DIR.emails[e];
+  for (const bag of ['sessions', 'tokens', 'oauthCodes']) for (const [k, v] of Object.entries(DIR[bag] || {})) if (v && v.ws === id) delete DIR[bag][k];
+  delete DIR.workspaces[id];
+  WS.delete(id);
+  saveDir(true);
+  return true;
+}
 function saveAll() { for (const w of WS.values()) saveWs(w, true); saveDir(true); }
 
 function newWorkspace(name) {
@@ -213,7 +232,7 @@ function canSeeTask(me, t) {
 
 module.exports = {
   DATA_DIR, run, enter, ctx, D, wsId, get DIR() { return DIR; }, WS, load, backup, save, saveDir, saveWs, saveAll, newWorkspace,
-  item, put, keysOf, users, userByEmail, wsName, rnd, sha, hashPw, checkPw, clean, validEmail, COLORS, makeUser, createCompany,
+  deleteWorkspace, DATA_DIR, item, put, keysOf, users, userByEmail, wsName, rnd, sha, hashPw, checkPw, clean, validEmail, COLORS, makeUser, createCompany,
   SESSION_DAYS, newSession, sessionFrom, endSessionsOf, makeToken, findToken, dropTokens,
   cfg, U, canSeeUser, canSeeProj, canSeeTask, projMeta, inProj,
 };

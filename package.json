@@ -1,7 +1,16 @@
 {
-  "name": "dude",
-  "version": "0.2.0",
+  "name": "dudehub-projects",
+  "version": "1.0.0",
   "private": true,
-  "description": "Dude: tasks, projects, attendance and team reports",
+  "description": "DudeHub Projects (Dude): tasks with timers, projects, attendance and team reports for growing companies, with an MCP server for AI assistants.",
+  "license": "UNLICENSED",
+  "author": "DudeHub Digital",
+  "homepage": "https://project.dudehub.in",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "check": "node --check server/server.js && node --check server/core.js && node --check server/mcp.js && node --check server/tasks.js && node --check server/crm.js && node --check server/mail.js && node --check server/pages.js"
+  },
+  "engines": { "node": ">=20" },
   "dependencies": { "nodemailer": "6.9.16" }
 }

@@ -63,6 +63,59 @@ function readBody(req) {
   });
 }
 
+// ---------- file attachments ----------
+const FILE_MAX = 25 * 1024 * 1024, WS_FILE_QUOTA = 2 * 1024 * 1024 * 1024;
+const filesDir = () => path.join(C.DATA_DIR, 'files', C.wsId());
+const dirSize = d => { try { return fs.readdirSync(d).reduce((n, f) => n + fs.statSync(path.join(d, f)).size, 0); } catch (e) { return 0; } };
+function uploadFile(req, res, url) {
+  const u = sessionUser(req);
+  if (!u) return send(res, 401, { error: 'Sign in first.' });
+  const len = +req.headers['content-length'] || 0;
+  if (!len) return send(res, 400, { error: 'The file is empty.' });
+  if (len > FILE_MAX) return send(res, 413, { error: 'Files can be up to 25 MB.' });
+  const dir = filesDir();
+  fs.mkdirSync(dir, { recursive: true });
+  if (dirSize(dir) + len > WS_FILE_QUOTA) return send(res, 413, { error: 'This workspace has used its 2 GB of file storage. Remove old files first.' });
+  const id = rnd(18), tmp = path.join(dir, id + '.part');
+  const name = clean(url.searchParams.get('name'), 120).replace(/[\\/]/g, '_') || 'file';
+  const type = /^[\w.+-]+\/[\w.+-]+$/.test(req.headers['content-type'] || '') ? req.headers['content-type'] : 'application/octet-stream';
+  let size = 0, failed = false;
+  const out = fs.createWriteStream(tmp);
+  req.on('data', c => { size += c.length; if (size > FILE_MAX && !failed) { failed = true; out.destroy(); fs.rm(tmp, { force: true }, () => {}); send(res, 413, { error: 'Files can be up to 25 MB.' }); req.destroy(); } });
+  req.pipe(out);
+  out.on('finish', () => {
+    if (failed) return;
+    fs.renameSync(tmp, path.join(dir, id));
+    fs.writeFileSync(path.join(dir, id + '.meta'), JSON.stringify({ name, type, size, by: u.id, at: Date.now() }));
+    send(res, 200, { id, name, size, type });
+  });
+  out.on('error', () => { if (!failed) { failed = true; send(res, 500, { error: 'Couldn’t save the file. Try again.' }); } });
+}
+function downloadFile(req, res, id, url) {
+  const u = sessionUser(req);
+  if (!u) return send(res, 401, { error: 'Sign in first.' });
+  const f = path.join(filesDir(), id);
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(f + '.meta', 'utf8')); } catch (e) { return send(res, 404, { error: 'File not found.' }); }
+  const inline = /^image\/(png|jpe?g|gif|webp)$|^application\/pdf$/.test(meta.type) && url.searchParams.get('dl') !== '1';
+  res.writeHead(200, {
+    'Content-Type': meta.type, 'Content-Length': meta.size, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(meta.name)}`,
+  });
+  fs.createReadStream(f).pipe(res);
+}
+
+// ---------- who may see what ----------
+function visibleItem(me, k, v) {
+  if (k.startsWith('tasks/')) return !!v && C.canSeeTask(me, v);
+  if (/^(proj|pm|seq)\//.test(k)) return C.canSeeProj(me, k.slice(k.indexOf('/') + 1));
+  if (k.startsWith('att/')) return C.canSeeUser(me, k.split('|')[1]);
+  if (k.startsWith('notifs/')) return !!v && v.to === me.id;
+  if (k.startsWith('invites/') || k.startsWith('joinreq/')) return me.role !== 'Member';
+  return true;
+}
+
 // ---------- who may change what ----------
 const OWNER_ONLY = ['ws/', 'cfg/', 'depts/'];
 function mayWrite(u, k, v, del) {
@@ -138,6 +191,10 @@ async function api(req, res, url) {
     const o = req.headers.origin; // CSRF guard: browsers send Origin on cross-site POSTs; it must match this host
     if (o && new URL(o).host !== req.headers.host) return send(res, 403, { error: 'Bad origin' });
   }
+  // task attachments: stored on the server per workspace, readable by signed-in people of that workspace
+  if (p === '/api/files' && m === 'POST') return uploadFile(req, res, url);
+  const fm = p.match(/^\/api\/files\/([A-Za-z0-9_-]{16,40})$/);
+  if (fm && m === 'GET') return downloadFile(req, res, fm[1], url);
   let b = {};
   if (m === 'POST') { try { b = await readBody(req); } catch (e) { return send(res, 400, { error: 'Bad request' }); } }
 
@@ -256,9 +313,18 @@ async function api(req, res, url) {
   const D = C.D();
 
   if (p === '/api/sync' && m === 'GET') {
-    const since = +url.searchParams.get('since') || 0;
+    // privacy is enforced here, not only on screen: each person gets only the tasks, projects,
+    // attendance and notifications they're allowed to see
+    let since = +url.searchParams.get('since') || 0;
+    const VIS = /^(cfg\/(rules|deptPrivate|defScope|ownerAll)|pm\/|users\/)/;
+    if (since && Object.entries(D.items).some(([k, x]) => x.rev > since && VIS.test(k))) since = 0; // access changed: resend everything
     const out = [];
-    for (const [k, x] of Object.entries(D.items)) if (x.rev > since) out.push(x.del ? { k, del: true } : { k, v: x.v });
+    for (const [k, x] of Object.entries(D.items)) {
+      if (x.rev <= since && since) continue;
+      if (x.del) { if (since) out.push({ k, del: true }); continue; }
+      if (visibleItem(me, k, x.v)) out.push({ k, v: x.v });
+      else if (since) out.push({ k, del: true }); // tells an open app to drop what it may no longer see
+    }
     return send(res, 200, { rev: D.rev, items: out, me: me.id });
   }
   if (p === '/api/sync' && m === 'POST') {
@@ -312,6 +378,15 @@ async function api(req, res, url) {
     if (!validEmail(to)) return send(res, 400, { error: 'Enter a valid email.' });
     const ok = await mail.send({ to, subject: `Test email from ${C.wsName()}`, title: 'Email works', html: `<p>This is a test from ${P.esc(C.wsName())} on Dude. Invites, password resets and task emails will arrive like this.</p>`, button: ['Open Dude', absUrl(req, '/')] });
     return ok ? send(res, 200, {}) : send(res, 502, { error: 'The email server refused it. Check the SMTP settings on the server.' });
+  }
+  if (p === '/api/report-mail' && m === 'POST') {
+    // a report the person is looking at, emailed to themselves only, as a CSV attachment
+    if (!mail.ready()) return send(res, 503, { error: 'Email isn’t set up on this server yet.' });
+    if (limited(req, 'reportmail', 10, 36e5)) return send(res, 429, { error: 'Too many report emails. Try again later.' });
+    const csv = String(b.csv || ''), title = clean(b.title, 80) || 'Report', file = (clean(b.file, 80) || 'dude-report.csv').replace(/[^\w.-]/g, '-');
+    if (!csv || csv.length > 2e6) return send(res, 400, { error: 'That report is empty or too large.' });
+    const ok = await mail.send({ to: me.email, subject: `${title} · ${C.wsName()}`, title, html: `<p>Here’s the report you asked for from ${P.esc(C.wsName())}. It’s attached as a spreadsheet (CSV) that opens in Excel or Google Sheets.</p>`, button: ['Open Dude', absUrl(req, '/#reports')], attachments: [{ filename: file.endsWith('.csv') ? file : file + '.csv', content: csv, contentType: 'text/csv; charset=utf-8' }] });
+    return ok ? send(res, 200, { to: me.email }) : send(res, 502, { error: 'The email server refused it. Try again in a minute.' });
   }
   if (p === '/api/invite-link' && m === 'POST') {
     if (me.role === 'Member') return send(res, 403, { error: 'Not allowed.' });
@@ -369,6 +444,17 @@ async function api(req, res, url) {
   }
 
   // platform admin: every workspace (for the people listed in PLATFORM_ADMINS)
+  if (p === '/api/workspace/delete' && m === 'POST') {
+    if (me.role !== 'Owner') return send(res, 403, { error: 'Only owners can delete the workspace.' });
+    if (clean(b.confirm, 60) !== C.wsName()) return send(res, 400, { error: 'Type the workspace name exactly to confirm.' });
+    const cr = C.D().creds[me.id];
+    if (cr && !checkPw(String(b.password || ''), cr)) return send(res, 403, { error: 'That password isn’t right.' });
+    const id = C.wsId(), name = C.wsName();
+    C.deleteWorkspace(id);
+    console.log(`Workspace deleted by its owner: ${name} (${id})`);
+    res.setHeader('Set-Cookie', 'dude_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+    return send(res, 200, { ok: true });
+  }
   if (p === '/api/platform' && m === 'GET') {
     if (!PLATFORM_ADMINS.includes(me.email)) return send(res, 403, { error: 'Not allowed.' });
     const list = [];

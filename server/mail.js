@@ -31,13 +31,14 @@ ${button ? `<p style="margin:22px 0 6px"><a href="${esc(button[1])}" style="disp
 }
 
 // fromName: who it's from (e.g. the person who assigned a task); replyTo: their email
-async function send({ to, subject, title, html, text, button, fromName, replyTo }) {
+async function send({ to, subject, title, html, text, button, fromName, replyTo, attachments }) {
   if (!ready() || !to) return false;
   const msg = addr => ({
     from: { name: fromName ? `${fromName} via ${FROM_NAME}` : FROM_NAME, address: addr },
     to, subject, replyTo: replyTo || L.email,
     text: (text || '') + (button ? `\n\n${button[0]}: ${button[1]}\n` : '') + `\n— ${L.brand}`,
     html: wrap(title || subject, html, button),
+    attachments,
   });
   try { await transport().sendMail(msg(FROM_EMAIL)); return true; }
   catch (e) {
