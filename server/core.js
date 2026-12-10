@@ -234,7 +234,8 @@ function canSeeUser(me, uid) {
   const R = rulesFor(), a = me, b = U(uid);
   if (!b) return false;
   const match = (x, id) => x === id || x === 'team:' + (U(id) || {}).team || x === 'all';
-  const dept = me.id === uid || a.role === 'Owner' || !R.deptPrivate || (a.role === 'Lead' ? (b.team === a.team || b.role !== 'Member') : (b.team === a.team || b.role === 'Owner'));
+  const direct = b.reports === a.id || a.reports === b.id; // the reporting line: a lead and the people who report to them
+  const dept = me.id === uid || a.role === 'Owner' || !R.deptPrivate || direct || (a.role === 'Lead' ? (b.team === a.team || b.role !== 'Member') : (b.team === a.team || b.role === 'Owner'));
   return dept || R.rules.some(r => match(r.viewer, me.id) && match(r.target, uid));
 }
 const projMeta = k => item('pm/' + k);

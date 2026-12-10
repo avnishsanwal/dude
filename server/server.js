@@ -332,9 +332,12 @@ function applyChange(u, c) {
     v = Object.assign({}, v);
     for (const f of ['id', 'role', 'status', 'email']) v[f] = before[f]; // own profile yes; access, status and sign-in email no
     if (ok === 'self') v.team = before.team;
+    v.reports = before.reports || ''; // only owners set who reports to whom
     if (ok === 'keep-owner') v.role = 'Owner';
   }
   if (k.startsWith('users/')) {
+    // "reports to" must point at an active team lead or owner, never at themselves
+    if (v.reports) { const boss = item('users/' + v.reports); if (!boss || boss.id === v.id || boss.status !== 'Active' || boss.role === 'Member' || v.role === 'Owner') v.reports = ''; }
     if (v.status !== 'Active') C.endSessionsOf(v.id);
     if (before && before.email !== v.email) {
       const e = String(v.email || '').toLowerCase();

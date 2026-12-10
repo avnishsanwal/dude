@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - Emails when an invited person joins, and a welcome email for new workspaces.
 - Daily break limit: all breaks together are capped (60 minutes by default, set in Work hours). A running break
   ends by itself when the time runs out, and the server enforces it too.
+- Reporting lines: every member reports to one team lead, and team leads report to the owner. Owners set
+  "Reports to" in Members & teams, which also shows the chart. Team leads see and manage their direct reports.
+- Reports: "One person" option for anyone, including owners and team leads.
 - `DUDE_BIND` setting to keep the port off the internet when Dude runs behind a reverse proxy.
 
 ### Security
@@ -26,6 +29,17 @@ All notable changes to this project are documented here. The format follows [Kee
 - The CRM link refuses private and internal network addresses.
 - Rate limits use the address added by your reverse proxy, so a forged X-Forwarded-For header no longer gets around them.
 - Email links no longer trust the Host header when `PUBLIC_URL` isn't set.
+
+### Fixed
+- Month names were stuck on November 2026 in Attendance and Dude of the Month.
+- Departments that only exist on people's profiles now show up in Departments, the Dashboard and Reports.
+- Dude of the Month says who is ranked, and scores are rounded the same way on every page.
+- The Dashboard "This month" button now switches the cards to monthly numbers.
+- Reports use the chosen period for the quality score and people table too.
+- Visibility rules can now target single people; team leads see the rules but only owners change them.
+- Layout: room under the floating Ask Dude AI button, no clipped settings or board on phones, Esc closes the menu.
+- Wording: singular/plural counts, Help & support, Planner and WhatsApp hints. Password managers fill the right fields.
+- "My card" opens your own card, unknown pages explain the redirect, and dialogs are announced to screen readers.
 
 ### Changed
 - Dude is now open source under the AGPL-3.0 license.
