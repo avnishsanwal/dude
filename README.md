@@ -263,6 +263,7 @@ All settings live in `.env`. Only `PUBLIC_URL` is needed to get started.
 |---|---|---|
 | `PUBLIC_URL` | — | The public address people open, with no trailing slash. Needed for Google sign-in, email links and MCP. |
 | `DUDE_PORT` | `8090` | Host port. `install.sh` picks the next free one if it's taken. |
+| `DUDE_BIND` | `0.0.0.0` | Address the port listens on. Behind nginx or Caddy on the same server, set `127.0.0.1` so the port isn't open to the internet. |
 | `ALLOW_SIGNUP` | `1` | `1` lets anyone create a workspace; `0` means invite only. |
 | `PLATFORM_ADMINS` | — | Comma-separated emails that can see *Settings → All workspaces*. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | Turns on *Continue with Google*. Redirect URI: `<PUBLIC_URL>/auth/google/callback`. |

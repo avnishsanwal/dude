@@ -19,7 +19,13 @@ const G_ID = process.env.GOOGLE_CLIENT_ID || '', G_SECRET = process.env.GOOGLE_C
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const ALLOW_SIGNUP = process.env.ALLOW_SIGNUP !== '0';
 const PLATFORM_ADMINS = (process.env.PLATFORM_ADMINS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-const absUrl = (req, p) => (PUBLIC_URL || `http://${req.headers.host}`) + p;
+// links in emails use PUBLIC_URL. Without it, the first address the server was opened on is remembered, so a
+// forged Host header can't make a reset or invite email point somewhere else
+const absUrl = (req, p) => {
+  if (PUBLIC_URL) return PUBLIC_URL + p;
+  if (!C.DIR.host) { C.DIR.host = String(req.headers.host || 'localhost').replace(/[^\w.:-]/g, ''); C.saveDir(); }
+  return 'http://' + C.DIR.host + p;
+};
 const googleReady = () => !!(G_ID && G_SECRET && PUBLIC_URL);
 const { item, put, users, userByEmail, clean, validEmail, rnd, sha, hashPw, checkPw, makeUser, save } = C;
 const teamNames = () => [...new Set([...C.keysOf('depts/').map(k => k.slice(6)), ...users().map(u => u.team)])].filter(Boolean);
@@ -38,10 +44,86 @@ const sessionUser = req => C.sessionFrom(cookieOf(req, 'dude_sid'));
 // which workspace an email belongs to; switches the request into it
 function enterByEmail(email) { const w = C.DIR.emails[String(email || '').trim().toLowerCase()]; return w && C.enter(w) ? w : null; }
 
+// ---------- sign-up: a pending sign-up waits for the email check, then the person picks an invite or a new organization ----------
+const signups = () => (C.DIR.signups = C.DIR.signups || {});
+function newSignup(data, hours) {
+  for (const [h, x] of Object.entries(signups())) if (x.email === data.email) delete signups()[h];
+  const t = rnd();
+  signups()[sha(t)] = Object.assign({ exp: Date.now() + hours * 36e5 }, data);
+  C.saveDir();
+  return t;
+}
+const findSignup = t => { const x = signups()[sha(String(t || ''))]; return x && x.exp > Date.now() ? x : null; };
+// every open invite for this email, in any workspace
+function invitesFor(email) {
+  const out = [];
+  for (const w of C.WS.values()) {
+    C.enter(w.id);
+    for (const k of C.keysOf('invites/')) {
+      const iv = item(k);
+      if (iv && iv.email === email) out.push({ id: w.id + ':' + iv.id, ws: C.wsName(), role: iv.role, team: iv.team, by: ((item('users/' + iv.by) || {}).name) || '' });
+    }
+  }
+  return out;
+}
+// tells the person who invited someone (and the owners) that they joined
+function notifyJoined(u, inv) {
+  const to = new Set(users().filter(x => x.status === 'Active' && x.role === 'Owner' && x.id !== u.id).map(x => x.email));
+  const by = inv && item('users/' + inv.by);
+  if (by && by.status === 'Active' && by.id !== u.id) to.add(by.email);
+  for (const e of to) mail.send({ to: e, subject: `${u.name} joined ${C.wsName()} on Dude`, title: `${u.name} joined your team`,
+    html: `<p><b>${P.esc(u.name)}</b> (${P.esc(u.email)}) accepted the invite and joined <b>${P.esc(C.wsName())}</b> as ${u.role === 'Lead' ? 'a team lead' : u.role === 'Owner' ? 'an owner' : 'a member'} of ${P.esc(u.team)}.</p>`,
+    button: ['Open Members & teams', (PUBLIC_URL || '') + '/#members'] });
+}
+// joins an invited workspace; the request ends up in that workspace
+function joinInvite(choice, email, o) {
+  const [wid, iid] = String(choice).split(':');
+  if (!C.enter(wid)) return null;
+  const inv = item('invites/' + iid);
+  if (!inv || inv.email !== email) return null;
+  const u = makeUser({ name: clean(o.name, 60) || inv.name, email, role: inv.role, team: inv.team, title: inv.title, google: o.google, ob: true });
+  if (o.pw) C.D().creds[u.id] = o.pw;
+  put('invites/' + iid, null, true);
+  C.dropTokens(t => t.invite === iid);
+  save(true);
+  notifyJoined(u, inv);
+  return u;
+}
+function sendVerify(req, email, t) {
+  return mail.send({ to: email, subject: 'Confirm your email for Dude', title: 'Confirm your email',
+    html: `<p>Welcome to Dude! Confirm that this is your email address to finish creating your account. The link works for 24 hours.</p><p>If you didn’t sign up for Dude, ignore this email.</p>`,
+    text: 'Confirm your email to finish creating your Dude account: ' + absUrl(req, `/verify?t=${t}`), button: ['Confirm my email', absUrl(req, `/verify?t=${t}`)] });
+}
+// creates one invite and emails it; used by the Members page and by the setup steps
+async function createInvite(req, me, b) {
+  const email = clean(b.email, 120).toLowerCase();
+  if (!validEmail(email)) return [400, { error: 'Enter a valid email.' }];
+  if (userByEmail(email)) return [409, { error: 'That person is already in the workspace.' }];
+  if (C.DIR.emails[email]) return [409, { error: 'That email already uses Dude in another workspace. They need a different email to join yours.' }];
+  if (C.keysOf('invites/').find(k => item(k).email === email)) return [409, { error: 'That person is already invited. Use Copy link in Members.' }];
+  let role = ['Owner', 'Lead', 'Member'].includes(b.role) ? b.role : 'Member';
+  if (me.role === 'Lead') role = 'Member';
+  const id = 'i' + rnd(6);
+  const inv = { id, name: clean(b.name, 60) || email.split('@')[0], email, title: clean(b.title, 60), team: clean(b.team, 30) || (me.role === 'Lead' ? me.team : 'General'), role, c: C.COLORS[users().length % C.COLORS.length], sent: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), by: me.id };
+  if (me.role === 'Lead') inv.team = me.team;
+  put('invites/' + id, inv);
+  if (b.joinreq) put('joinreq/' + clean(b.joinreq, 40), null, true);
+  const t = C.makeToken('invite', { invite: id }, 14);
+  save();
+  const link = absUrl(req, `/join?t=${t}`);
+  const emailed = await mail.send({ to: inv.email, subject: `${me.name} invited you to ${C.wsName()} on Dude`, title: `Join ${C.wsName()}`,
+    html: `<p>Hi ${P.esc(inv.name)},</p><p>${P.esc(me.name)} invited you to <b>${P.esc(C.wsName())}</b> on Dude as ${inv.role === 'Lead' ? 'a team lead' : inv.role === 'Owner' ? 'an owner' : 'a member'} of ${P.esc(inv.team)}.</p><p>Open the link to set your password, or sign up with this email address (or Google) and choose ${P.esc(C.wsName())}. The link works for 14 days.</p>`,
+    text: `${me.name} invited you to ${C.wsName()} on Dude.`, button: ['Accept invite', link], fromName: me.name, replyTo: me.email });
+  return [200, { id, link: `/join?t=${t}`, emailed }];
+}
+
 // ---------- simple rate limit ----------
 const hits = new Map();
 function limited(req, key, max = 10, win = 15 * 6e4) {
-  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress;
+  // the last X-Forwarded-For entry is the one the reverse proxy added itself; earlier entries can be typed in by anyone
+  const sock = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const viaProxy = /^(127\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|::1$|f[cd])/.test(sock); // only trust the header from a proxy on our own network
+  const ip = (viaProxy && (req.headers['x-forwarded-for'] || '').split(',').pop().trim()) || sock;
   const k = key + '|' + ip, n = Date.now();
   const arr = (hits.get(k) || []).filter(x => x > n - win);
   arr.push(n); hits.set(k, arr);
@@ -131,18 +213,121 @@ function mayWrite(u, k, v, del) {
     return 'self';
   }
   if (k.startsWith('invites/') || k.startsWith('joinreq/')) return del && r !== 'Member';
-  if (OWNER_ONLY.some(p => k.startsWith(p))) return r === 'Owner' || (r === 'Lead' && (k === 'ws/wa' || k === 'cfg/rules' || k === 'cfg/dotm' || k === 'cfg/past' || k === 'depts/' + u.team));
-  if (k.startsWith('att/')) return k.endsWith('|' + u.id) || r !== 'Member';
-  if (k.startsWith('proj/') || k.startsWith('pm/')) return r !== 'Member';
-  return true; // tasks, notifications, teams, planner, action items, counters
+  // who-sees-whom rules are owner-only: a team lead could otherwise give themselves more access
+  if (OWNER_ONLY.some(p => k.startsWith(p))) return r === 'Owner' || (r === 'Lead' && (k === 'ws/wa' || k === 'cfg/dotm' || k === 'cfg/past' || k === 'depts/' + u.team));
+  if (k.startsWith('att/')) {
+    const uid = k.split('|')[1], who = item('users/' + uid);
+    if (del || !who) return false;
+    if (r === 'Owner') return true;
+    if (uid === u.id) return 'att-self';
+    return r === 'Lead' && who.role === 'Member' && C.canSeeUser(u, uid) ? 'att-lead' : false; // leads correct their members, never owners or other leads
+  }
+  if (k.startsWith('proj/') || k.startsWith('pm/')) {
+    if (r === 'Owner') return true;
+    if (r !== 'Lead' || del) return false;
+    const pk = k.slice(k.indexOf('/') + 1), meta = item('pm/' + pk);
+    if (!meta) return k.startsWith('proj/') || (v && v.lead === u.id); // a lead may start a new project they lead
+    if (meta.lead !== u.id) return false; // only the project's own lead
+    if (k.startsWith('pm/') && v && v.lead !== u.id) return false; // and can't hand it to someone else
+    return true;
+  }
+  if (k.startsWith('tasks/')) return taskWriteOk(u, k, v, del);
+  if (k.startsWith('notifs/')) {
+    const cur = item(k);
+    if (cur) return cur.to === u.id || cur.from === u.id ? (del ? true : 'notif-edit') : false; // mark as read
+    if (del || !v || !item('users/' + v.to)) return false;
+    return 'notif-new';
+  }
+  return true; // teams, planner, action items, counters
 }
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function taskWriteOk(u, k, v, del) {
+  const cur = item(k), r = u.role;
+  if (del) {
+    if (!cur) return true;
+    if (!C.canSeeTask(u, cur)) return false;
+    if (r === 'Owner') return true;
+    if (r === 'Lead') return ((item('users/' + cur.by) || {}).role) !== 'Owner';
+    return cur.by === u.id;
+  }
+  if (!v || typeof v !== 'object' || !C.canSeeProj(u, v.p)) return false;
+  if (!cur) return r !== 'Member' || v.by === u.id; // members create tasks as themselves
+  if (!C.canSeeTask(u, cur)) return false;
+  if (r !== 'Owner' && !same(cur.by, v.by)) return false; // nobody rewrites who created a task
+  // members move tasks along and comment; title, assignee, due date and project stay with whoever created it
+  if (r === 'Member' && cur.by !== u.id) for (const f of ['title', 'a', 'due', 'p', 'parent', 'est']) if (!same(cur[f], v[f])) return false;
+  return true;
+}
+// attendance a person saves for themselves: new check-in, check-out and break times are stamped with the server's
+// clock (so nobody can type in their own times), finished breaks can't be changed, past days are closed.
+// returns the record to save, or null to refuse it
+function attSelf(cur, v, k) {
+  const now = Date.now(), D = { $d: now };
+  let tz = item('ws/tz') || 'Asia/Kolkata', today;
+  try { today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now); } catch (e) { today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now); }
+  if (k.slice(4, 14) !== today) return null; // only today, in the workspace's time zone
+  cur = cur || {}; v = Object.assign({}, v);
+  if (!same(cur.leave || null, v.leave || null)) return null; // leave is approved by a lead or owner
+  v.in = cur.in || (v.in ? D : v.in);
+  v.out = cur.out || (v.out ? D : v.out);
+  const ob = cur.breaks || [], nb = Array.isArray(v.breaks) ? v.breaks.slice() : [];
+  if (nb.length < ob.length || !same(nb.slice(0, ob.length), ob)) return null; // finished breaks can't be edited or removed
+  if (nb.length > ob.length + 1) return null;
+  if (nb.length === ob.length + 1) { // the running break just ended
+    if (!cur.onBreak) return null;
+    nb[nb.length - 1] = Object.assign({}, cur.onBreak, { end: D });
+  }
+  v.breaks = nb;
+  if (v.onBreak) v.onBreak = cur.onBreak && nb.length === ob.length ? cur.onBreak : Object.assign({}, v.onBreak, { start: D });
+  return v;
+}
+const notifHits = new Map();
+// ---------- daily break limit: all breaks together may not pass cfg/R.brkMax minutes (default 60; 0 = no limit) ----------
+const brkMaxMs = () => { const r = item('cfg/R') || {}; return (r.brkMax == null ? 60 : Math.max(0, +r.brkMax || 0)) * 6e4; };
+// returns a copy with the running break closed (and over-long breaks cut) at the limit, or null if nothing changes
+function capBreaks(a, now = Date.now()) {
+  const max = brkMaxMs();
+  if (!max || !a || typeof a !== 'object') return null;
+  const t = x => (x && typeof x === 'object' && '$d' in x) ? +x.$d : +new Date(x); // the app stores dates as {$d: ms}
+  const d = ms => ({ $d: ms });
+  let used = 0, changed = false;
+  const breaks = (Array.isArray(a.breaks) ? a.breaks : []).map(b => {
+    const st = t(b.start), en = t(b.end);
+    if (!(st > 0) || !(en >= st)) return b;
+    const left = Math.max(0, max - used);
+    if (en - st > left) { changed = true; used = max; return Object.assign({}, b, { end: d(st + left), capped: true }); }
+    used += en - st; return b;
+  });
+  let onBreak = a.onBreak, paused = a.paused;
+  if (onBreak && t(onBreak.start) > 0) {
+    const st = t(onBreak.start), left = Math.max(0, max - used);
+    if (now - st >= left) { changed = true; breaks.push(Object.assign({}, onBreak, { end: d(st + left), capped: true })); onBreak = null; paused = []; }
+  }
+  return changed ? Object.assign({}, a, { breaks, onBreak, paused }) : null;
+}
+function sweepBreaks() {
+  for (const w of C.WS.values()) {
+    if (!C.enter(w.id)) continue;
+    let n = 0;
+    for (const k of C.keysOf('att/')) { const a = item(k); if (a && a.onBreak) { const v = capBreaks(a); if (v) { put(k, v); n++; } } }
+    if (n) save();
+  }
+}
+setInterval(() => { try { C.run(sweepBreaks); } catch (e) { console.error('break check failed:', e.message); } }, 30e3).unref();
+
 function applyChange(u, c) {
   const k = String(c.k || '');
   if (!/^[a-z]+\/[\w.|:@-]{1,120}$/.test(k)) return false;
+  if (!c.del && (c.v === undefined || JSON.stringify(c.v).length > 400000)) return false;
   const ok = mayWrite(u, k, c.v, !!c.del);
   if (!ok) return false;
-  let v = c.v;
+  let v = c.del ? c.v : C.scrub(c.v);
+  // an item's own id must match its key, so ids are always plain letters and numbers
+  if (v && typeof v === 'object' && !Array.isArray(v) && 'id' in v && /^(tasks|users|squads|invites|joinreq|notifs|acts|plan)\//.test(k)) v.id = k.slice(k.indexOf('/') + 1);
   const before = item(k);
+  if (ok === 'att-self') { v = attSelf(before, v, k); if (!v) return false; }
+  if (ok === 'notif-new') v = Object.assign({}, v, { from: u.id, read: false });
+  if (ok === 'notif-edit') v = Object.assign({}, before, { read: !!v.read }); // only the read mark changes
   if (ok === 'self' || ok === 'lead-edit' || ok === 'keep-owner') {
     v = Object.assign({}, v);
     for (const f of ['id', 'role', 'status', 'email']) v[f] = before[f]; // own profile yes; access, status and sign-in email no
@@ -159,9 +344,12 @@ function applyChange(u, c) {
     }
   }
   if (k.startsWith('invites/') && c.del) C.dropTokens(t => t.invite === k.slice(8));
+  if (k.startsWith('att/') && !c.del && u.role !== 'Owner') v = capBreaks(v) || v; // owners may correct records by hand
   put(k, v, !!c.del);
   if (!before && !c.del && k.startsWith('notifs/') && v && v.email && v.to !== u.id) {
-    const to = item('users/' + v.to);
+    const to = item('users/' + v.to), hk = C.wsId() + u.id, hits2 = (notifHits.get(hk) || []).filter(x => x > Date.now() - 36e5);
+    hits2.push(Date.now()); notifHits.set(hk, hits2);
+    if (hits2.length > 40) return true; // at most 40 notification emails an hour from one person
     if (to && to.status === 'Active') mail.send({ to: to.email, subject: v.title, title: v.title, html: `<p>${P.esc(v.body || '')}</p>`, text: v.body || '',
       button: ['Open in Dude', (PUBLIC_URL || '') + '/#board'], fromName: u.name, replyTo: u.email });
   }
@@ -199,38 +387,94 @@ async function api(req, res, url) {
   if (m === 'POST') { try { b = await readBody(req); } catch (e) { return send(res, 400, { error: 'Bad request' }); } }
 
   if (p === '/api/signup' && m === 'POST') {
-    if (!ALLOW_SIGNUP) return send(res, 403, { error: 'New sign-ups are closed. Ask for an invite.' });
-    if (limited(req, 'signup', 5, 36e5)) return send(res, 429, { error: 'Too many sign-ups from your network. Try again in an hour.' });
+    if (limited(req, 'signup', 8, 36e5)) return send(res, 429, { error: 'Too many sign-ups from your network. Try again in an hour.' });
     const email = clean(b.email, 120).toLowerCase(), pw = String(b.password || '');
     if (!validEmail(email)) return send(res, 400, { error: 'Enter a valid work email.' });
     if (pw.length < 8) return send(res, 400, { error: 'Use a password of at least 8 characters.' });
     if (C.DIR.emails[email]) return send(res, 409, { error: 'That email already has a Dude account. Sign in instead.' });
-    const u = C.createCompany({ email, password: pw, onboard: true });
-    startSession(req, res, u.id);
-    console.log(`New workspace: ${C.wsName()} (${C.wsId()})`);
-    return send(res, 200, { me: u.id });
+    if (!ALLOW_SIGNUP && !invitesFor(email).length) return send(res, 403, { error: 'New sign-ups are closed. Ask your workspace owner for an invite.' });
+    if (!mail.ready()) return send(res, 200, { next: newSignup({ email, pw: hashPw(pw), verified: true }, 1) });
+    const t = newSignup({ email, pw: hashPw(pw), verified: false }, 24);
+    if (!(await sendVerify(req, email, t))) return send(res, 502, { error: 'We couldn’t send the confirmation email. Check the address and try again.' });
+    return send(res, 200, { verify: true, email });
+  }
+  if (p === '/api/signup-resend' && m === 'POST') {
+    if (limited(req, 'resend', 5, 36e5)) return send(res, 429, { error: 'Too many emails. Try again in an hour.' });
+    const email = clean(b.email, 120).toLowerCase();
+    const x = Object.values(signups()).find(v => v.email === email && !v.verified && v.exp > Date.now());
+    if (x && mail.ready()) { const t = newSignup({ email, pw: x.pw, verified: false }, 24); await sendVerify(req, email, t); }
+    return send(res, 200, {});
+  }
+  const sm = p.match(/^\/api\/signup\/([\w-]{20,60})$/);
+  if (sm) {
+    const x = findSignup(sm[1]);
+    if (!x) return send(res, 404, { error: 'This link has expired or was already used. Sign up again.' });
+    if (C.DIR.emails[x.email]) { delete signups()[sha(sm[1])]; C.saveDir(); return send(res, 409, { error: 'That email already has a Dude account. Sign in instead.' }); }
+    if (!x.verified) { x.verified = true; x.exp = Date.now() + 36e5; C.saveDir(); } // opening the emailed link proves the address
+    if (m === 'GET') return send(res, 200, { email: x.email, invites: invitesFor(x.email), canCreate: ALLOW_SIGNUP });
+    if (m === 'POST') {
+      let u;
+      if (b.choice === 'new') {
+        if (!ALLOW_SIGNUP) return send(res, 403, { error: 'New sign-ups are closed. Join a workspace you were invited to.' });
+        u = C.createCompany({ email: x.email, pwHash: x.pw, google: x.google, name: x.name, onboard: true });
+        console.log(`New workspace: ${C.wsName()} (${C.wsId()})`);
+      } else {
+        u = joinInvite(b.choice, x.email, { name: x.name, google: x.google, pw: x.pw });
+        if (!u) return send(res, 404, { error: 'That invite was withdrawn. Pick another option.' });
+      }
+      delete signups()[sha(sm[1])]; C.saveDir();
+      startSession(req, res, u.id);
+      return send(res, 200, { me: u.id });
+    }
   }
   // "Tell us about you": the step right after sign-up
   if (p === '/api/onboard' && m === 'POST') {
     const u = sessionUser(req);
     if (!u) return send(res, 401, { error: 'Sign in first.' });
-    const company = clean(b.company, 40), name = clean(b.name, 60), phone = clean(b.phone, 20).replace(/[^\d+ ]/g, '');
-    if (!company || !name) return send(res, 400, { error: 'Fill in your company and your name.' });
+    const name = clean(b.name, 60), phone = clean(b.phone, 20).replace(/[^\d+ ]/g, '');
+    if (!name) return send(res, 400, { error: 'Enter your full name.' });
     if (phone.replace(/\D/g, '').length < 8) return send(res, 400, { error: 'Enter a valid phone number with country code.' });
-    const nu = Object.assign({}, u, { name, title: clean(b.title, 60) || u.title, mobile: phone });
+    const nu = Object.assign({}, u, { name, title: clean(b.title, 60) || u.title, mobile: phone, loc: clean(b.city, 40) || u.loc || '' });
     delete nu.ob;
     put('users/' + u.id, nu);
-    if (u.role === 'Owner') {
+    if (u.role === 'Owner' && b.company !== undefined) {
+      const company = clean(b.company, 40);
+      if (!company) return send(res, 400, { error: 'Enter your company name.' });
       put('ws/name', company);
-      const size = clean(b.size, 12);
+      const size = clean(b.size, 12), prof = { industry: clean(b.industry, 40), website: clean(b.website, 120), country: clean(b.country, 40), city: clean(b.city, 40), address: clean(b.address, 200), taxId: clean(b.taxId, 30) };
       if (size) put('ws/size', size);
+      put('ws/profile', prof);
+      const TZS = ['Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Australia/Sydney', 'Asia/Kathmandu', 'Asia/Dhaka', 'Asia/Colombo'];
+      if (TZS.includes(b.tz)) put('ws/tz', b.tz);
+      const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      if (Array.isArray(b.days) && b.days.length) put('ws/days', DAYS.filter(d => b.days.includes(d)));
+      const hm = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? v : null;
+      if (hm(b.start) && hm(b.end)) put('cfg/R', Object.assign({ grace: 10, early: 15 }, item('cfg/R') || {}, { start: b.start, end: b.end }));
       const w = C.DIR.workspaces[C.wsId()];
-      if (w) Object.assign(w, { name: company, phone, size, ownerName: name });
+      if (w) Object.assign(w, { name: company, phone, size, ownerName: name, industry: prof.industry, city: prof.city, country: prof.country });
       C.saveDir();
       mail.send({ to: u.email, subject: `Welcome to Dude, ${name.split(' ')[0]}`, title: `${company} is ready`, html: `<p>Hi ${P.esc(name.split(' ')[0])},</p><p>Your workspace <b>${P.esc(company)}</b> is set up. Next, invite your team from Members & teams, create a project and start tracking tasks and attendance.</p>`, button: ['Open Dude', absUrl(req, '/')] });
     }
     save(true);
     return send(res, 200, { ok: true });
+  }
+  // the last setup step: departments and the first invites (owners only)
+  if (p === '/api/setup-team' && m === 'POST') {
+    const u = sessionUser(req);
+    if (!u) return send(res, 401, { error: 'Sign in first.' });
+    if (u.role !== 'Owner') return send(res, 403, { error: 'Only owners can set up the team.' });
+    const depts = (Array.isArray(b.depts) ? b.depts : []).map(d => clean(d, 30)).filter(d => d && !/[\/|]/.test(d)).slice(0, 20);
+    const teams = new Set(item('cfg/teams') || []);
+    for (const d of depts) { if (!item('depts/' + d)) put('depts/' + d, { lead: null }); teams.add(d); }
+    if (depts.length) put('cfg/teams', [...teams]);
+    save(true);
+    const out = [];
+    for (const iv of (Array.isArray(b.invites) ? b.invites : []).slice(0, 25)) {
+      if (!iv || !String(iv.email || '').trim()) continue;
+      const [code, body] = await createInvite(req, u, { email: iv.email, name: iv.name, team: iv.team, role: iv.role === 'Lead' ? 'Lead' : 'Member' });
+      out.push({ email: clean(iv.email, 120), ok: code === 200, emailed: !!body.emailed, error: body.error });
+    }
+    return send(res, 200, { invites: out });
   }
   if (p === '/api/login' && m === 'POST') {
     if (limited(req, 'login')) return send(res, 429, { error: 'Too many attempts. Wait 15 minutes and try again.' });
@@ -293,8 +537,9 @@ async function api(req, res, url) {
         const inv = item('invites/' + x.invite);
         if (!inv) return send(res, 404, { error: 'This invite was revoked.' });
         if (C.DIR.emails[inv.email]) return send(res, 409, { error: 'An account with this email already exists. Sign in instead.' });
-        u = makeUser({ name: clean(b.name, 60) || inv.name, email: inv.email, role: inv.role, team: inv.team, title: inv.title });
+        u = makeUser({ name: clean(b.name, 60) || inv.name, email: inv.email, role: inv.role, team: inv.team, title: inv.title, ob: true });
         put('invites/' + x.invite, null, true);
+        notifyJoined(u, inv);
       } else {
         u = item('users/' + x.uid);
         if (!u) return send(res, 404, { error: 'Account not found.' });
@@ -350,26 +595,8 @@ async function api(req, res, url) {
   }
   if (p === '/api/invite' && m === 'POST') {
     if (me.role === 'Member') return send(res, 403, { error: 'Only owners and team leads can invite people.' });
-    const email = clean(b.email, 120).toLowerCase();
-    if (!validEmail(email)) return send(res, 400, { error: 'Enter a valid email.' });
-    if (userByEmail(email)) return send(res, 409, { error: 'That person is already in the workspace.' });
-    if (C.DIR.emails[email]) return send(res, 409, { error: 'That email already uses Dude in another workspace. They need a different email to join yours.' });
-    const existing = C.keysOf('invites/').find(k => item(k).email === email);
-    if (existing) return send(res, 409, { error: 'That person is already invited. Use Copy link in Members.' });
-    let role = ['Owner', 'Lead', 'Member'].includes(b.role) ? b.role : 'Member';
-    if (me.role === 'Lead') role = 'Member';
-    const id = 'i' + rnd(6);
-    const inv = { id, name: clean(b.name, 60) || email.split('@')[0], email, title: clean(b.title, 60), team: clean(b.team, 30) || (me.role === 'Lead' ? me.team : 'General'), role, c: C.COLORS[users().length % C.COLORS.length], sent: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), by: me.id };
-    if (me.role === 'Lead') inv.team = me.team;
-    put('invites/' + id, inv);
-    if (b.joinreq) put('joinreq/' + clean(b.joinreq, 40), null, true);
-    const t = C.makeToken('invite', { invite: id }, 14);
-    save();
-    const link = absUrl(req, `/join?t=${t}`);
-    const emailed = await mail.send({ to: inv.email, subject: `${me.name} invited you to ${C.wsName()} on Dude`, title: `Join ${C.wsName()}`,
-      html: `<p>Hi ${P.esc(inv.name)},</p><p>${P.esc(me.name)} invited you to <b>${P.esc(C.wsName())}</b> on Dude as ${inv.role === 'Lead' ? 'a team lead' : inv.role === 'Owner' ? 'an owner' : 'a member'} of ${P.esc(inv.team)}.</p><p>Open the link to set your password, or use Continue with Google with this email address. The link works for 14 days.</p>`,
-      text: `${me.name} invited you to ${C.wsName()} on Dude.`, button: ['Accept invite', link], fromName: me.name, replyTo: me.email });
-    return send(res, 200, { id, link: `/join?t=${t}`, emailed });
+    const [code, body] = await createInvite(req, me, b);
+    return send(res, code, body);
   }
   if (p === '/api/mail-test' && m === 'POST') {
     if (me.role !== 'Owner') return send(res, 403, { error: 'Only owners can send a test email.' });
@@ -461,7 +688,7 @@ async function api(req, res, url) {
     for (const [id, w] of C.WS) {
       const us = Object.values(w.d.items).filter(x => !x.del && x.v && x.v.id && x.v.email && x.v.role).map(x => x.v);
       const info = C.DIR.workspaces[id] || {};
-      list.push({ id, name: (w.d.items['ws/name'] || {}).v || info.name, created: info.created, owner: info.owner, ownerName: info.ownerName || '', phone: info.phone || '', size: info.size || '', setup: !info.phone ? 'Not finished' : '', people: us.filter(u => u.status === 'Active').length, tasks: Object.keys(w.d.items).filter(k => k.startsWith('tasks/') && !w.d.items[k].del).length, crm: !!w.d.crm, aiKeys: Object.values(w.d.keys || {}).filter(k => !k.revoked).length });
+      list.push({ id, name: (w.d.items['ws/name'] || {}).v || info.name, created: info.created, owner: info.owner, ownerName: info.ownerName || '', phone: info.phone || '', size: info.size || '', industry: info.industry || '', city: [info.city, info.country].filter(Boolean).join(', '), setup: !info.phone ? 'Not finished' : '', people: us.filter(u => u.status === 'Active').length, tasks: Object.keys(w.d.items).filter(k => k.startsWith('tasks/') && !w.d.items[k].del).length, crm: !!w.d.crm, aiKeys: Object.values(w.d.keys || {}).filter(k => !k.revoked).length });
     }
     list.sort((a, b) => String(b.created).localeCompare(String(a.created)));
     return send(res, 200, { workspaces: list });
@@ -487,7 +714,7 @@ async function google(req, res, url) {
   if (!googleReady()) return gFail(res, 'Google sign-in isn’t set up yet. Use your email and password.');
   const cb = PUBLIC_URL + '/auth/google/callback';
   if (url.pathname === '/auth/google') {
-    const id = rnd(18), st = { state: rnd(24), nonce: rnd(24), verifier: rnd(48), t: Date.now(), company: clean(url.searchParams.get('company'), 40), signup: url.searchParams.get('signup') === '1', next: safeNext(url.searchParams.get('next')) };
+    const id = rnd(18), st = { state: rnd(24), nonce: rnd(24), verifier: rnd(48), t: Date.now(), company: clean(url.searchParams.get('company'), 40), signup: url.searchParams.get('signup') === '1', invite: url.searchParams.get('invite') === '1', next: safeNext(url.searchParams.get('next')) };
     gPending.set(id, st);
     for (const [k, v] of gPending) if (Date.now() - v.t > 6e5) gPending.delete(k);
     const q = new URLSearchParams({ client_id: G_ID, response_type: 'code', scope: 'openid email profile', redirect_uri: cb, state: st.state, nonce: st.nonce,
@@ -513,21 +740,17 @@ async function google(req, res, url) {
     let u = enterByEmail(email) ? userByEmail(email) : null;
     if (u && u.status !== 'Active') return gFail(res, 'This account is deactivated. Ask your workspace owner.');
     if (!u) {
-      // an invite for this email in any workspace counts: Google has proved the person owns it
-      for (const w of C.WS.values()) {
-        C.enter(w.id);
-        const ik = C.keysOf('invites/').find(k => item(k).email === email);
-        if (!ik) continue;
-        const inv = item(ik);
-        u = makeUser({ name: clean(claims.name, 60) || inv.name, email, role: inv.role, team: inv.team, title: inv.title, google: claims.sub });
-        put(ik, null, true);
-        C.dropTokens(t => t.invite === inv.id);
-        break;
+      // Google has proved the email. Invited somewhere? Let them choose (or join straight away from an invite link).
+      const inv = invitesFor(email), name = clean(claims.name, 60);
+      if (inv.length === 1 && st.invite) u = joinInvite(inv[0].id, email, { name, google: claims.sub });
+      else if (inv.length) {
+        const t = newSignup({ email, google: claims.sub, name, verified: true }, 1);
+        return redirect(res, '/#v/' + t, { 'Set-Cookie': 'dude_g=; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=0' });
       }
     }
     if (!u) {
       if (!ALLOW_SIGNUP) return gFail(res, `There’s no Dude account for ${email}. Ask your workspace owner to invite you.`);
-      // no account yet: Google proved the email, so make their workspace; they fill in the details on the next screen
+      // a brand-new person: one click makes their organization; they fill in the details on the next screens
       u = C.createCompany({ company: st.company, name: clean(claims.name, 60), email, google: claims.sub, onboard: true });
       console.log(`New workspace (Google): ${C.wsName()} (${C.wsId()})`);
     }
@@ -550,6 +773,7 @@ function servePage(req, res, url) {
   if (p === '/login') return go(q('e') ? '#gerr=' + encodeURIComponent(clean(q('e'), 200)) : '');
   if (p === '/signup' || p === '/setup') return go('?v=signup');
   if (p === '/reset' || p === '/join') return go(q('t') ? '#t/' + encodeURIComponent(q('t')) : '');
+  if (p === '/verify') return go(q('t') ? '#v/' + encodeURIComponent(q('t')) : '');
   if (p === '/forgot') return go('#forgot');
   return false;
 }
@@ -573,6 +797,10 @@ function serveStatic(req, res, url) {
 }
 
 C.load();
+// one-time clean-up of text saved before stored text was made safe
+C.run(() => { let n = 0; for (const w of C.WS.values()) { C.enter(w.id); const D = C.D(); let ch = false;
+  for (const [k, it] of Object.entries(D.items || {})) { if (!it || it.del || it.v === undefined) continue; const j = JSON.stringify(it.v), v = C.scrub(it.v); if (JSON.stringify(v) !== j) { it.v = v; it.rev = ++D.rev; ch = true; n++; } }
+  if (ch) C.saveWs(w, true); } if (n) console.log(`Made ${n} saved item(s) safe to display`); });
 C.backup(); setInterval(() => C.backup(), 864e5).unref();
 const server = http.createServer((req, res) => C.run(() => {
   const url = new URL(req.url, 'http://x');

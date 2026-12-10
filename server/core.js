@@ -20,7 +20,7 @@ function D() { const w = ctx().ws; if (!w) throw new Error('no workspace in cont
 const wsId = () => (ctx().ws || {}).id;
 
 // ---------- files ----------
-let DIR = { v: 2, emails: {}, sessions: {}, tokens: {}, workspaces: {}, oauthClients: {}, oauthCodes: {} };
+let DIR = { v: 2, emails: {}, sessions: {}, tokens: {}, workspaces: {}, oauthClients: {}, oauthCodes: {}, signups: {} };
 const WS = new Map(); // id -> { id, d: { rev, items, creds, keys, crm }, timer }
 
 function atomicWrite(file, obj) { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(obj)); fs.renameSync(tmp, file); }
@@ -125,7 +125,23 @@ function checkPw(pw, stored) {
   const a = crypto.scryptSync(String(pw), Buffer.from(s, 'base64'), 64), b = Buffer.from(h, 'base64');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
-const clean = (s, n) => String(s == null ? '' : s).trim().slice(0, n);
+// text that people type is shown in other people's browsers: angle brackets and double quotes become look-alike
+// characters, so stored text can never turn into HTML or break out of an attribute
+const safeText = s => String(s).replace(/</g, '‹').replace(/>/g, '›').replace(/"/g, '”');
+const clean = (s, n) => safeText(String(s == null ? '' : s).trim()).slice(0, n);
+const safeUrl = u => /^(https?:\/\/|\/(?!\/)|#|mailto:|tel:)/i.test(String(u || '').trim()) ? String(u).trim() : '';
+// cleans every string inside a synced value; fields holding links may only be web, mail or phone links
+function scrub(v, key = '', depth = 0) {
+  if (depth > 12) return null;
+  if (typeof v === 'string') {
+    if (/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) return v; // profile pictures
+    const t = safeText(v);
+    return /(^|_)(url|href|link|website)$/i.test(key) && t ? safeUrl(t) : t;
+  }
+  if (Array.isArray(v)) return v.map(x => scrub(x, key, depth + 1));
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) o[safeText(k)] = scrub(x, k, depth + 1); return o; }
+  return v;
+}
 const validEmail = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
 // ---------- people ----------
@@ -159,7 +175,7 @@ function guessCompany(email, name) {
   return clean((name || email.split('@')[0]).split(' ')[0] + '’s workspace', 40);
 }
 function nameFromEmail(email) { return clean(email.split('@')[0].replace(/[._+-]+/g, ' ').replace(/\d+/g, ' ').trim().replace(/\b\w/g, c => c.toUpperCase()), 60) || 'New member'; }
-function createCompany({ company, name, email, title, password, google, onboard }) {
+function createCompany({ company, name, email, title, password, pwHash, google, onboard }) {
   name = name || nameFromEmail(email);
   company = company || guessCompany(email, name);
   const w = newWorkspace(company);
@@ -168,6 +184,7 @@ function createCompany({ company, name, email, title, password, google, onboard 
   const u = makeUser({ name, email, role: 'Owner', team: 'Leadership', title: title || 'Founder', google, ob: onboard });
   put('depts/Leadership', { lead: u.id });
   if (password) D().creds[u.id] = hashPw(password);
+  else if (pwHash) D().creds[u.id] = pwHash;
   DIR.workspaces[w.id].owner = u.email;
   save(true);
   return u;
@@ -205,6 +222,7 @@ setInterval(() => {
   for (const [h, s] of Object.entries(DIR.sessions)) if (s.exp < n) delete DIR.sessions[h];
   for (const [h, t] of Object.entries(DIR.tokens)) if (t.exp < n) delete DIR.tokens[h];
   for (const [h, c] of Object.entries(DIR.oauthCodes)) if (c.exp < n - 36e5) delete DIR.oauthCodes[h];
+  for (const [h, x] of Object.entries(DIR.signups || {})) if (x.exp < n) delete DIR.signups[h];
   saveDir();
 }, 36e5).unref();
 
@@ -232,7 +250,7 @@ function canSeeTask(me, t) {
 
 module.exports = {
   DATA_DIR, run, enter, ctx, D, wsId, get DIR() { return DIR; }, WS, load, backup, save, saveDir, saveWs, saveAll, newWorkspace,
-  deleteWorkspace, DATA_DIR, item, put, keysOf, users, userByEmail, wsName, rnd, sha, hashPw, checkPw, clean, validEmail, COLORS, makeUser, createCompany,
+  deleteWorkspace, DATA_DIR, item, put, keysOf, users, userByEmail, wsName, rnd, sha, hashPw, checkPw, clean, scrub, safeText, safeUrl, validEmail, COLORS, makeUser, createCompany,
   SESSION_DAYS, newSession, sessionFrom, endSessionsOf, makeToken, findToken, dropTokens,
   cfg, U, canSeeUser, canSeeProj, canSeeTask, projMeta, inProj,
 };

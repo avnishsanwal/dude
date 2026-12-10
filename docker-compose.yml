@@ -7,7 +7,9 @@ services:
     container_name: dude-app
     restart: unless-stopped
     ports:
-      - "${DUDE_PORT:-8090}:8080"
+      # DUDE_BIND limits who can reach the port. Behind a reverse proxy on the same server, set it to 127.0.0.1
+      # (or the Docker bridge address your proxy uses) so people can only come in through HTTPS.
+      - "${DUDE_BIND:-0.0.0.0}:${DUDE_PORT:-8090}:8080"
     env_file: [.env]             # PUBLIC_URL, GOOGLE_CLIENT_ID/SECRET, SMTP_* and MAIL_FROM_EMAIL (see README)
     volumes:
       - dude-data:/data          # your workspace data and daily backups live here

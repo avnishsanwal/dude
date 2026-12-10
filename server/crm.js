@@ -8,12 +8,31 @@ const C = require('./core');
 const DEFAULT_URL = (process.env.CRM_URL || 'https://crm.dudehub.in').replace(/\/+$/, '');
 const conn = () => C.D().crm || null;
 
+// the CRM address is typed in by a workspace owner, so Dude refuses to call private or internal addresses
+// (this server, the Docker network, the cloud metadata service), except the CRM it was set up with
+const dns = require('dns'), net = require('net');
+function privateIp(ip) {
+  if (net.isIPv6(ip)) { const l = ip.toLowerCase(); if (l.startsWith('::ffff:')) return privateIp(l.slice(7)); return l === '::1' || l === '::' || /^f[cd]/.test(l) || /^fe[89ab]/.test(l); }
+  const [a, b] = ip.split('.').map(Number);
+  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+}
+const trusted = h => { try { return new URL(DEFAULT_URL).host === h; } catch (e) { return false; } };
+const safeLookup = (host, trust) => (h, o, cb) => dns.lookup(h, o, (e, addr, fam) => {
+  if (e) return cb(e);
+  const list = Array.isArray(addr) ? addr : [{ address: addr, family: fam }];
+  if (!trust && list.some(x => privateIp(x.address))) return cb(new Error('that address is on a private network'));
+  cb(null, addr, fam);
+});
 function rpc(url, key, method, params) {
   return new Promise((ok, bad) => {
     const body = JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method, params });
     const u = new URL(url + '/mcp');
     const lib = u.protocol === 'https:' ? https : http;
-    const rq = lib.request(u, { method: 'POST', timeout: 15000, headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + key, 'Content-Length': Buffer.byteLength(body), 'MCP-Protocol-Version': '2025-06-18' } }, r => {
+    const trust = trusted(u.host);
+    if (!trust && u.protocol !== 'https:') return bad(new Error('Use an https:// address for the CRM.'));
+    const bare = u.hostname.replace(/^\[|\]$/g, '');
+    if (!trust && net.isIP(bare) && privateIp(bare)) return bad(new Error('Couldn’t reach the CRM: that address is on a private network'));
+    const rq = lib.request(u, { method: 'POST', timeout: 15000, lookup: safeLookup(u.hostname, trust), headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + key, 'Content-Length': Buffer.byteLength(body), 'MCP-Protocol-Version': '2025-06-18' } }, r => {
       const ch = []; r.on('data', c => ch.push(c));
       r.on('end', () => {
         let j = null; try { j = JSON.parse(Buffer.concat(ch).toString()); } catch (e) { /* not JSON */ }

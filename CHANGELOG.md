@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+### Added
+- Email confirmation on sign-up. After confirming, people with pending invites choose which workspace to join,
+  or start a new organization. Google sign-up does the same in one click.
+- Three-step setup for new owners: about you, your business (industry, size, address, tax ID, work hours,
+  working days, time zone) and your team (departments plus invites as team lead or member).
+- Emails when an invited person joins, and a welcome email for new workspaces.
+- Daily break limit: all breaks together are capped (60 minutes by default, set in Work hours). A running break
+  ends by itself when the time runs out, and the server enforces it too.
+- `DUDE_BIND` setting to keep the port off the internet when Dude runs behind a reverse proxy.
+
+### Security
+- Stored text is cleaned on the server and escaped in the app, so names, comments and titles can't run code
+  in other people's browsers. Links only allow web, mail and phone addresses.
+- The server now checks task permissions: members can't change tasks in projects they can't see, or the title,
+  assignee and due date of tasks someone else created.
+- Team leads can no longer change visibility rules, join other projects or edit projects they don't lead.
+- Check-in, check-out and break times are stamped with the server's clock; finished breaks and past days
+  can't be edited, and nobody can approve their own leave.
+- Notifications always show their real sender, with an hourly email limit per person.
+- The CRM link refuses private and internal network addresses.
+- Rate limits use the address added by your reverse proxy, so a forged X-Forwarded-For header no longer gets around them.
+- Email links no longer trust the Host header when `PUBLIC_URL` isn't set.
+
 ### Changed
 - Dude is now open source under the AGPL-3.0 license.
 - New README with a feature tour, plus guides for architecture, self-hosting and MCP, contributor docs, issue templates and CI.
