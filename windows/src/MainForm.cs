@@ -77,11 +77,12 @@ namespace DudeApp
                 quitting = true; Close(); return;
             }
             var w = Web.CoreWebView2; var set = w.Settings;
-            set.AreDevToolsEnabled = false; set.IsStatusBarEnabled = false; set.IsPasswordAutosaveEnabled = true;
+            set.AreDevToolsEnabled = false; set.IsStatusBarEnabled = false; set.IsPasswordAutosaveEnabled = true; set.AreDefaultScriptDialogsEnabled = false;
             set.UserAgent += " DudeWindows/" + Updater.Current;
             await w.AddScriptToExecuteOnDocumentCreatedAsync(Shim);
             w.WebMessageReceived += FromPage;
             w.NavigationStarting += Going;
+            w.ScriptDialogOpening += PageDialog;
             w.NavigationCompleted += Arrived;
             w.NewWindowRequested += (s, a) => { if (!Server.Owns(a.Uri) && !a.Uri.StartsWith("blob:")) { a.Handled = true; Outside(a.Uri); } };
             w.PermissionRequested += (s, a) => { if (Server.Owns(a.Uri) && (a.PermissionKind == CoreWebView2PermissionKind.Geolocation || a.PermissionKind == CoreWebView2PermissionKind.ClipboardRead)) a.State = CoreWebView2PermissionState.Allow; };
@@ -107,7 +108,19 @@ namespace DudeApp
         }
 
         // ---------- the window ----------
-        public void Home() { if (ready) Web.CoreWebView2.Navigate(Server.Url.ToString()); }
+        public async void Home()
+        {
+            if (!ready) return;
+            await Task.WhenAny(Run("return await DudeApp.flush()"), Task.Delay(2000)); // save first
+            if (ready) Web.CoreWebView2.Navigate(Server.Url.ToString());
+        }
+        /// <summary>The page's own questions, in the app's style. Leaving the page never asks: the app saves first.</summary>
+        void PageDialog(object s, CoreWebView2ScriptDialogOpeningEventArgs e)
+        {
+            if (e.Kind == CoreWebView2ScriptDialogKind.Beforeunload) { e.Accept(); return; }
+            var wait = e.GetDeferral(); // shown after this event ends, as the page engine can't run a window inside it
+            BeginInvoke(new Action(() => { using (wait) if (e.Kind == CoreWebView2ScriptDialogKind.Alert) Ask.Show(this, "Dude", e.Message); else if (e.Kind == CoreWebView2ScriptDialogKind.Confirm && Ask.Show(this, "Are you sure?", e.Message, "OK", "Cancel")) e.Accept(); }));
+        }
         public void Open() { Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); Native.SetForegroundWindow(Handle); }
         public void Incoming(string text) { if (text.StartsWith(Program.Scheme + ":")) SignedIn(text); Open(); }
         public void NewTask() { Open(); Call("return DudeApp.act('new')"); }

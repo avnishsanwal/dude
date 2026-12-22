@@ -43,7 +43,7 @@ function start(...args) {
   a.on('exit', c => { if (!ending) { console.log('APP EXIT', c, err.slice(-1500)); srv.kill(); process.exit(1); } });
   return until(() => /^ready/m.test(buf), 30000);
 }
-async function cmd(c, ms = 8000) { const key = c.split(' ')[0] + ' ', from = buf.length; app.stdin.write(c + '\n'); for (let i = 0; i < ms / 50; i++) { await sleep(50); const l = buf.slice(from).split('\n').slice(0, -1).find(x => x.startsWith(key) || x === '?'); if (l) return l.slice(key.length); } return 'TIMEOUT'; }
+async function cmd(c, ms = 8000) { const key = c.split(' ')[0] + ' ', from = buf.length; app.stdin.write(c + '\n'); for (let i = 0; i < ms / 50; i++) { await sleep(50); const l = buf.slice(from).split(/\r?\n/).slice(0, -1).find(x => x.startsWith(key) || x === '?'); if (l) return l.slice(key.length); } return 'TIMEOUT'; }
 const until = async (f, ms = 10000) => { const end = Date.now() + ms; while (Date.now() < end) { const r = await f(); if (r) return r; await sleep(100); } return false; };
 // (a person's own requests count as their device being open, so checks read through the lead instead)
 const att = async () => (await L.all())['att/' + TODAY + '|' + M.id];

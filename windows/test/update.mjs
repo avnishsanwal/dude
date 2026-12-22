@@ -23,7 +23,7 @@ const web = http.createServer((q, r) => q.url === '/update-windows.json' ? r.end
 
 let app, buf;
 async function start() { buf = ''; app = spawn(EXE, [], { env: { ...process.env, DUDE_URL: 'http://localhost:8825', DUDE_FEED: 'http://localhost:8825', DUDE_PUBKEY: PUB } }); app.stdout.on('data', d => buf += d); app.stdin.on('error', () => {}); return until(() => /^ready/m.test(buf), 30000); }
-async function cmd(c) { const key = c.split(' ')[0] + ' ', from = buf.length; app.stdin.write(c + '\n'); return await until(() => buf.slice(from).split('\n').slice(0, -1).find(x => x.startsWith(key))?.slice(key.length), 15000) || 'TIMEOUT'; }
+async function cmd(c) { const key = c.split(' ')[0] + ' ', from = buf.length; app.stdin.write(c + '\n'); return await until(() => buf.slice(from).split(/\r?\n/).slice(0, -1).find(x => x.startsWith(key))?.slice(key.length), 15000) || 'TIMEOUT'; }
 
 ok(await run(OLD, QUIET) === 0 && fs.existsSync(EXE), 'installs without an administrator'); ok(version(EXE) === '1.1.8', 'old version installed: ' + version(EXE));
 ok(/--background/.test(startup('DudeTest')), 'starts with Windows by default');
