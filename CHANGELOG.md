@@ -4,9 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 1.2.0 (2026-12-22)
+
 ### Added
 - **Dude for Windows** (`windows/`): check in, breaks and your timer from beside the clock, breaks that start when the computer
   sleeps, notifications, and one-click updates.
+- A download link for the Windows app in Settings → Notifications, shown to people on Windows.
 
 ### Changed
 - "Install app" no longer shows when you're already using Dude as an app.

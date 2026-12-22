@@ -32,7 +32,7 @@ gh release create v1.2.3 mac/build/Dude-Mac.zip mac/build/update.json
 ```
 
 The version comes from `package.json`. Installed apps read `update.json` from the **latest** release, so attach both files to
-every release, even when only the server changed. The app installs a file only if `update.json` is signed with the update key,
+every release, even when only the server changed. The same goes for the two Windows files (see [windows/](../windows/README.md)). The app installs a file only if `update.json` is signed with the update key,
 the file matches it and the version is newer. The key is made on first use in `~/.config/dude/mac-update.key`: never commit it,
 and keep a safe copy, because installed apps accept updates from that key alone. Forks need their own key and address in
 `Sources/Updater.swift`.

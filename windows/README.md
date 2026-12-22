@@ -11,6 +11,14 @@ A small Windows app around your Dude server. It shows the same Dude as the brows
 
 Needs Windows 10 (1809) or later, 64-bit. It uses the WebView2 engine that comes with Windows 11 and up-to-date Windows 10.
 
+## Install
+
+Download [Dude-Setup.exe](https://github.com/avnishsanwal/dude/releases/latest/download/Dude-Setup.exe) and open it. It isn't signed
+with a paid certificate yet, so Windows may warn about an unknown publisher: click **More info**, then **Run anyway**. It installs
+for you only and needs no administrator password. Windows hides new icons beside the clock: click **^** and drag Dude's out.
+
+After that, new versions install from inside the app with one click.
+
 ## How it's built
 
 C# on .NET Framework 4.8, which is part of Windows, so there is nothing else to install. GitHub's Windows computers build it on
