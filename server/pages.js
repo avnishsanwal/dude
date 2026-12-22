@@ -13,8 +13,8 @@ const PAGES = [['terms', 'Terms & Conditions'], ['privacy', 'Privacy Policy'], [
 const HEAD = title => `<!doctype html>
 <html lang="en-IN"><head>
 <meta name="color-scheme" content="light dark"><meta charset="utf-8">
-<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-<link rel="apple-touch-icon" href="/icon-180.png"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
+<link rel="apple-touch-icon" href="/icon-180.png?v=2"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · ${esc(L.brand)}</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/static/style.css?v=2"></head>`;
@@ -84,7 +84,7 @@ function legal(page) {
   return `${HEAD(title)}
 <body class="legal-body">
 <header class="legal-top">
-  <a class="row" href="/login" style="gap:10px"><span class="logo">DH</span><b>${esc(L.brand)}</b></a>
+  <a class="row" href="/login" style="gap:10px"><img src="/icon.svg?v=2" alt="" width="28" height="28"><b>${esc(L.brand)}</b></a>
   <nav class="legal-nav">${PAGES.map(([p, t]) => `<a href="/${p}" class="${p === page ? 'on' : ''}">${esc(t)}</a>`).join('')}</nav>
 </header>
 <main class="legal">

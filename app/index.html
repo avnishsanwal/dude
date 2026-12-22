@@ -7,8 +7,8 @@
 <meta name="description" content="Dude: projects, attendance and your team in one simple place.">
 <meta name="theme-color" content="#111113">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/icon.svg?v=2" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png?v=2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Dude">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -591,6 +591,7 @@ h3{font-size:14px;font-weight:600;letter-spacing:-.005em}
 .side{left:0;top:0;bottom:0;border-radius:0;background:var(--bg);box-shadow:none;border-right:1px solid var(--line);padding:14px 10px 10px;gap:14px}
 .logo{font-size:14px;font-weight:600}
 .logo i{width:26px;height:26px;border-radius:7px;background:var(--ink);color:var(--panel);font-size:13px}
+.logo i.grin{background:none;border-radius:0}.logo i.grin img{width:26px;height:26px;display:block}.alogo.grin{background:none;border-radius:0}.alogo.grin img{width:32px;height:32px;display:block}
 .nav{gap:14px}.ng{gap:1px}
 .ng>span{font-size:11px;font-weight:500;letter-spacing:0;text-transform:none;color:var(--faint);padding:0 10px 4px}
 .nav a{min-height:32px;padding:6px 10px;border-radius:7px;font-size:13.5px;gap:10px;color:var(--mut)}
@@ -751,14 +752,14 @@ body.offline .netpill{display:inline-flex}
 </head>
 <body>
 <aside class="side" id="side" aria-label="Main navigation">
-  <a class="logo" href="#dashboard"><i>D</i><span>your company</span></a>
+  <a class="logo" href="#dashboard"><i class="grin"><img src="/icon.svg?v=2" alt=""></i><span>your company</span></a>
   <nav class="nav" id="nav"></nav>
   <button class="sfoot" id="sfoot" data-act="pmenu" aria-label="Open profile menu" aria-haspopup="menu"></button>
 </aside>
 <div class="scrim" data-act="menu"></div>
 <header class="top">
   <button class="ib mnav" data-act="menu" aria-label="Open navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-  <a class="logo mlogo" href="#dashboard"><i>D</i><span>your company</span></a>
+  <a class="logo mlogo" href="#dashboard"><i class="grin"><img src="/icon.svg?v=2" alt=""></i><span>your company</span></a>
   <button class="srch" data-act="search" aria-label="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search tasks, people, projects</span><kbd>⌘K</kbd></button>
   <div class="tr">
     <span class="netpill" role="status" title="Your changes are kept and saved when the connection is back">● Offline</span>
@@ -778,6 +779,7 @@ body.offline .netpill{display:inline-flex}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const H=36e5,M=6e4;
+const NAT=window.webkit?.messageHandlers?.dude||null;// set when this page runs inside Dude for Mac
 const USERS=[];
 const DEPTS={};
 let SQUADS=[];
@@ -898,14 +900,14 @@ function applyRemote(it){const i=it.k.indexOf('/'),c=it.k.slice(0,i),k=it.k.slic
  const j=jsonD(it.v);if(LAST[it.k]===j)return false;
  const cur=col.get(k);if(c!=='att'||k.startsWith(TK+'|')){if(cur!==undefined&&LAST[it.k]!==undefined&&jsonD(cur)!==LAST[it.k])return false}// local edit not sent yet: keep it, it goes up next
  col.put(k,it.v);LAST[it.k]=j;return true}
-async function push(){if(syncing||!S.auth)return;const ch=localChanges();if(!ch.length)return;syncing=true;const prev={};ch.forEach(x=>{prev[x.k]=LAST[x.k]});
+async function push(){if(syncing||!S.auth||S.asleep)return;const ch=localChanges();if(!ch.length)return;syncing=true;const prev={};ch.forEach(x=>{prev[x.k]=LAST[x.k]});
  try{const r=await apiCall('POST','/api/sync',{changes:ch.map(({k,v,del})=>del?{k,del:true}:{k,v})});ch.forEach(x=>{LAST[x.k]=x.del?null:x.j});
   if(r.rejected&&r.rejected.length){const real=r.rejected.some(x=>prev[x.k]!==undefined||!/^(cfg|ws|seq|att)\//.test(x.k));
    r.rejected.forEach(x=>{const i=x.k.indexOf('/'),col=COLS[x.k.slice(0,i)],k=x.k.slice(i+1);if(x.del)col.del(k);else col.put(k,x.v);const v=col.get(k);LAST[x.k]=v===undefined?null:jsonD(v)});
    const why=r.rejected.find(x=>x.why);if(why){afterRemote(true);toast(why.why)}else if(real){afterRemote(true);toast('Some changes need an owner or team lead, so they were undone.')}}
   setOffline(false)}
  catch(e){if(e.status===401){location.reload();return}setOffline(true)}finally{syncing=false}}
-async function pull(first){if(!first&&!S.auth)return;try{const r=await apiCall('GET','/api/sync?since='+(first?0:REV));let ch=false;
+async function pull(first){if(!first&&(!S.auth||S.asleep))return;try{const r=await apiCall('GET','/api/sync?since='+(first?0:REV));let ch=false;
   (r.items||[]).forEach(it=>{if(applyRemote(it))ch=true});REV=r.rev;setOffline(false);if(ch&&!first)afterRemote()}
  catch(e){if(e.status===401&&!first){location.reload();return}if(first)throw e;setOffline(true)}}
 function setOffline(v){if(v===offline)return;offline=v;document.body.classList.toggle('offline',v);if(v)toast('Can’t reach the server. Your changes will be saved when the connection is back.');else if(S.auth)toast('Back online. Your changes are saved.')}
@@ -1283,7 +1285,7 @@ function maybeConfetti(){if(!dotmLive())return;const k='dude-cft-'+S.dotm.at;let
 const NIC={assign:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6"/>',due:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',review:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',late:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',join:'<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',dotm:'<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',msg:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/>'};
 const NMD={'assigned:app':1,'assigned:email':1,'assigned:push':1,'assigned:wa':1,'mention:app':1,'mention:push':1,'review:app':1,'review:email':1,'due:app':1,'due:push':1,'due:wa':1,'late:app':1,'late:email':1,'breaks:app':1,'join:app':1,'join:email':1,'digest:wa':1,'digest:email':1,'summary:email':1,'weekly:email':1,'monthly:app':1,'monthly:email':1,'dotm:app':1,'dotm:push':1};
 const nmOn=(k,c)=>((me()||{}).nm||{})[k+':'+c]??S.nm[k+':'+c]??!!NMD[k+':'+c];
-const pushState=()=>!('Notification' in window)?'This browser can’t show notifications.':Notification.permission==='denied'?'Blocked in this browser’s site settings. Allow notifications there, then try again.':S.push?'On for this browser.':'Off. Get alerts even when Dude is in the background.';
+const pushState=()=>NAT?'Shown by Dude for Mac. Change how they look in System Settings → Notifications → Dude.':!('Notification' in window)?'This browser can’t show notifications.':Notification.permission==='denied'?'Blocked in this browser’s site settings. Allow notifications there, then try again.':S.push?'On for this browser.':'Off. Get alerts even when Dude is in the background.';
 function nPanel(){$('#notifp')?.remove();const btn=$('#bellBtn');if(!btn)return;const r=btn.getBoundingClientRect(),d=document.createElement('div');d.id='notifp';d.setAttribute('role','dialog');d.setAttribute('aria-label','Notifications');
  const list=NOTIFS.filter(n=>n.to===me().id&&(S.nTab!=='unread'||!n.read)),un=unread();
  d.innerHTML=`<div class="nph"><b>Notifications</b><div class="pills sm">${[['all','All'],['unread',`Unread${un?' · '+un:''}`]].map(([k,l])=>`<button class="${S.nTab===k?'on':''}" data-act="ntab" data-id="${k}">${l}</button>`).join('')}</div>${un?'<button class="lnk" data-act="nreadall">Mark all read</button>':''}</div>
@@ -1708,7 +1710,7 @@ function newMenu(){$('#layer').innerHTML=`<div class="shade" data-act="close"></
 function ensureUser(u){if(!MONTH[u.id])MONTH[u.id]={present:0,late:0,early:0,leave:0,earlyIn:0,done:0,onTime:0,rating:0,avg:0};if(!ATT[u.id])ATT[u.id]={breaks:[],onBreak:null,paused:[]}}
 function login(id){const u=U(id);S.auth=true;S.uid=id;S.role=u.role;S.proj='all';S.mine=false;S.msgs=[];S.openId=null;S.popen=null;S.person=null;S.view=null;$('#layer').innerHTML='';if(location.hash&&location.hash!=='#dashboard')location.hash='#dashboard';render();toast(`Signed in as ${u.name}`)}
 const gBtn=(label,q='')=>S.google?`<a class="gbtn" href="/auth/google${q}"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>${label}</a><div class="ordiv"><span>or</span></div>`:'';
-function authRender(){const A=$('#auth');A.hidden=false;const v=S.aview,lg=`<div class="logo"><i>${esc(WS.name.trim()[0].toUpperCase())}</i><span>${esc(WS.name)}</span></div>`;let h='';
+function authRender(){const A=$('#auth');A.hidden=false;const v=S.aview,lg=`<div class="logo">${WS.name.trim()==='Dude'?'<i class="grin"><img src="/icon.svg?v=2" alt=""></i>':`<i>${esc(WS.name.trim()[0].toUpperCase())}</i>`}<span>${esc(WS.name)}</span></div>`;let h='';
  if(v==='signin')h=`${lg}<div><h1>Welcome back</h1><p class="muted">Sign in to ${esc(WS.name)}.</p></div>${S.gerr?`<div class="aflash">${esc(S.gerr)}</div>`:''}<div>${gBtn('Continue with Google',sessionStorage.getItem('dude_next')?'?next='+encodeURIComponent(sessionStorage.getItem('dude_next')):'')}
   <form id="sif" class="aform" novalidate><div class="fld"><label for="sie">Work email</label><input id="sie" type="email" autocomplete="username" placeholder="you@company.com" required></div>
   <div class="fld"><div class="row" style="justify-content:space-between"><label for="sip">Password</label><button type="button" class="lnk tiny" data-act="forgot">Forgot password?</button></div><input id="sip" type="password" autocomplete="current-password" placeholder="Your password" required></div><p class="aerr" id="aerr" role="alert"></p><button class="btn pri wide">Sign in →</button></form></div>
@@ -1769,7 +1771,7 @@ function authRender(){const A=$('#auth');A.hidden=false;const v=S.aview,lg=`<div
   <div class="fld"><label for="tkp">Password</label><input id="tkp" type="password" required minlength="8" autocomplete="new-password"><small class="muted">At least 8 characters.</small></div>
   <div class="fld"><label for="tkp2">Same password again</label><input id="tkp2" type="password" required minlength="8" autocomplete="new-password"></div>
   <p class="aerr" id="aerr" role="alert"></p><button class="btn pri wide">${k.kind==='invite'?'Join workspace':'Save password'}</button></form>`}
- A.innerHTML=`<div class="authw"><div class="authside"><div class="row" style="gap:10px"><span class="alogo">${esc((WS.name||'D').trim()[0].toUpperCase())}</span><b>${esc(WS.name||'Dude')}</b></div><div><h2>Every task, <em>tracked from check-in to done.</em></h2><p>Tasks, attendance and your team’s day on one screen.</p><ul>${['Timers that start and stop with the work','Check-in, breaks and live working time','Private departments and projects','Dude of the Month for your best people'].map(x=>`<li>${x}</li>`).join('')}</ul></div><span class="tiny" style="opacity:.6">Secure sign-in · role-based access</span></div><div class="authc">${h}<nav class="alegal" aria-label="Legal">${[['terms','Terms & Conditions'],['privacy','Privacy Policy'],['refunds','Refunds & Cancellations'],['shipping','Shipping & Delivery'],['contact','Contact us']].map(([k,l])=>`<a href="/${k}">${l}</a>`).join('')}</nav></div></div>`}
+ A.innerHTML=`<div class="authw"><div class="authside"><div class="row" style="gap:10px">${(WS.name||'Dude').trim()==='Dude'?'<span class="alogo grin"><img src="/icon.svg?v=2" alt=""></span>':`<span class="alogo">${esc(WS.name.trim()[0].toUpperCase())}</span>`}<b>${esc(WS.name||'Dude')}</b></div><div><h2>Every task, <em>tracked from check-in to done.</em></h2><p>Tasks, attendance and your team’s day on one screen.</p><ul>${['Timers that start and stop with the work','Check-in, breaks and live working time','Private departments and projects','Dude of the Month for your best people'].map(x=>`<li>${x}</li>`).join('')}</ul></div><span class="tiny" style="opacity:.6">Secure sign-in · role-based access</span></div><div class="authc">${h}<nav class="alegal" aria-label="Legal">${[['terms','Terms & Conditions'],['privacy','Privacy Policy'],['refunds','Refunds & Cancellations'],['shipping','Shipping & Delivery'],['contact','Contact us']].map(([k,l])=>`<a href="/${k}">${l}</a>`).join('')}</nav></div></div>`}
 let pmA=null;function pMenu(btn){btn=btn||pmA||$('#meav');pmA=btn;$('#pm')?.remove();const m=me(),r=btn.getBoundingClientRect(),d=document.createElement('div');d.id='pm';d.setAttribute('role','menu');
  const it=(act,icon,label,id='',extra='')=>`<button role="menuitem" data-act="${act}" ${id?`data-id="${id}"`:''}>${SV(icon,17)}<span>${label}</span>${extra}</button>`;
  const dark=document.documentElement.dataset.theme==='dark'||(!document.documentElement.dataset.theme&&matchMedia('(prefers-color-scheme: dark)').matches);
@@ -1809,7 +1811,7 @@ function vSettings(){const m=me(),own=S.role==='Owner';const tabs=[['profile','P
   <div class="row" style="justify-content:space-between"><button type="button" class="btn" data-act="mycard">See my card</button><button class="btn pri">Save profile</button></div></form></section>`;
  if(t==='notif'){const ev=[['assigned','A task is assigned to me',1],['mention','Someone mentions me',1],['review','A task I created moves to review',1],['due','My task is due or overdue',1],['late','Someone in my department finishes late',0],['breaks','A break runs over its limit',0],['join','Someone asks to join',0],['digest','Morning email: my tasks for the day',1],['summary','Evening email: how my team’s day went',0],['weekly','Monday email: last week at a glance',2],['monthly','Monthly report',1],['dotm','Dude of the Month',1]].filter(x=>x[2]===1||(x[2]===0&&S.role!=='Member')||(x[2]===2&&S.role==='Owner'));const EMO=['digest','summary','weekly'];
   const ch=[['app','In app'],['email','Email'],['push','Push']];
-  b=`<section class="pnl"><h3>On this device</h3><div class="slist"><div class="srow"><span><b>Install Dude as an app</b><br><small class="muted">Opens in its own window from your dock or home screen, and can show notifications.</small></span><button class="btn sm" data-act="install">Install app</button></div><div class="srow"><span><b>Push notifications</b><br><small class="muted">${pushState()}</small></span>${S.push?'<button class="btn sm" data-act="pushtest">Send a test</button>':'<button class="btn sm pri" data-act="pushon">Turn on</button>'}</div></div></section>
+  b=`<section class="pnl"><h3>On this device</h3><div class="slist">${NAT?'':`<div class="srow"><span><b>Install Dude as an app</b><br><small class="muted">Opens in its own window from your dock or home screen, and can show notifications.</small></span><button class="btn sm" data-act="install">Install app</button></div>${/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints<2?'<div class="srow"><span><b>Dude for Mac</b><br><small class="muted">Check in, take breaks and see your timer from the menu bar. Breaks start by themselves when your Mac sleeps.</small></span><a class="btn sm" href="https://github.com/avnishsanwal/dude/releases/latest/download/Dude-Mac.zip" target="_blank" rel="noopener">Download</a></div>':''}`}<div class="srow"><span><b>Push notifications</b><br><small class="muted">${pushState()}</small></span>${S.push||NAT?'<button class="btn sm" data-act="pushtest">Send a test</button>':'<button class="btn sm pri" data-act="pushon">Turn on</button>'}</div></div></section>
   <section class="pnl"><h3>What you hear about</h3><div class="note ok" style="margin:8px 0 12px">Quiet by design: when a task is finished on time, nobody gets a message. A late finish is reported only to the person who assigned it and the team lead.</div><div class="scroll"><table class="nmx"><thead><tr><th>Event</th>${ch.map(c=>`<th>${c[1]}</th>`).join('')}</tr></thead><tbody>${ev.map(([k,l])=>`<tr><td>${l}</td>${ch.map(([c])=>`<td>${EMO.includes(k)&&c!=='email'?'<span class="muted">—</span>':c==='wa'&&!(WS.wa.connected&&S.mods.whatsapp)?'<span class="muted" title="WhatsApp isn’t connected for this workspace">—</span>':`<input type="checkbox" data-nm="${k}:${c}" ${nmOn(k,c)?'checked':''} aria-label="${l}: ${c}">`}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
   ${S.mods.whatsapp?`<section class="pnl"><div class="srow" style="padding:0"><div><h3>WhatsApp updates</h3><span class="lbl">${me().mobile?`Sent to ${esc(me().mobile)}`:'Add your mobile number in Profile first.'}${WS.wa.connected?'':' WhatsApp messages start once your workspace connects WhatsApp (coming soon).'}</span></div>${sw(me().waOpt&&!!me().mobile,'data-waopt aria-label="Get WhatsApp updates"')}</div></section>`:''}`}
  if(t==='notif')b+=calPanel();
@@ -2101,7 +2103,7 @@ function setTheme(btn){const root=document.documentElement;
 
 // ---- render
 const narrowFix=()=>{const n=innerWidth<900;['#attgrid','#dgrid'].forEach(s=>{const g=$(s);if(g)g.style.gridTemplateColumns=n?'minmax(0,1fr)':''})};
-function render(){if(S.cvDrag){S.cvLater=true;return}if(S.auth)recompute();hideTip();$('#pm')?.remove();$('#notifp')?.remove();if(!S.auth){document.body.classList.add('locked');authRender();return}document.body.classList.remove('locked');$('#auth').hidden=true;$('#auth').innerHTML='';document.querySelectorAll('.logo span').forEach(x=>x.textContent=WS.name);document.querySelectorAll('.logo i').forEach(x=>x.textContent=WS.name.trim()[0].toUpperCase());let v=(location.hash||'#dashboard').slice(1);if(v==='projects')v='board';if(!VIEWS.some(x=>x[0]===v)){const bad=v;v='dashboard';if(bad&&bad!=='dashboard'&&!/^(t|v|gerr|ask)\//.test(bad)&&!bad.startsWith('gerr=')){history.replaceState(null,'','#dashboard');setTimeout(()=>toast('That page doesn’t exist, so here’s your dashboard.'),50)}}
+function render(){if(S.cvDrag){S.cvLater=true;return}if(S.auth)recompute();hideTip();$('#pm')?.remove();$('#notifp')?.remove();if(!S.auth){document.body.classList.add('locked');authRender();return}document.body.classList.remove('locked');$('#auth').hidden=true;$('#auth').innerHTML='';document.querySelectorAll('.logo span').forEach(x=>x.textContent=WS.name);document.querySelectorAll('.logo i').forEach(x=>{x.className='';x.textContent=WS.name.trim()[0].toUpperCase()});let v=(location.hash||'#dashboard').slice(1);if(v==='projects')v='board';if(!VIEWS.some(x=>x[0]===v)){const bad=v;v='dashboard';if(bad&&bad!=='dashboard'&&!/^(t|v|gerr|ask)\//.test(bad)&&!bad.startsWith('gerr=')){history.replaceState(null,'','#dashboard');setTimeout(()=>toast('That page doesn’t exist, so here’s your dashboard.'),50)}}
  if(v==='projects')v='board';if(v==='members'&&S.role==='Member')v='dashboard';{const vv=VIEWS.find(x=>x[0]===v);if(vv&&vv[4]&&!vv[4]())v='dashboard'}
  const f={teams:vTeams,apps:vApps,members:vMembers,settings:vSettings,planner:vPlanner,ai:vAI,dashboard:vDashboard,board:vBoard,attendance:vAttendance,requests:vRequests,people:vPeople,org:vOrg,dotm:vDotm,reports:vReports,access:vAccess}[v];
  try{$('#view').innerHTML=f();if(v==='ai')aiRender();const gw=$('.gtw');if(gw){if(S._gtx==null){const tl=$('.gttoday');S._gtx=tl?Math.max(0,parseFloat(tl.style.left)-150):0}gw.scrollLeft=S._gtx;gw.onscroll=()=>{S._gtx=gw.scrollLeft}}}catch(err){console.error('Page failed to draw:',err);$('#view').innerHTML=`<section class="pnl vcrash" role="alert"><h2>This page couldn’t be shown</h2><p class="muted" style="margin:0">Your data is safe. Something on this page didn’t load correctly. Try another page or reload.</p><div class="row"><button class="btn pri" onclick="location.reload()">Reload</button><a class="btn" href="#dashboard">Go to the dashboard</a></div><small class="muted">${esc(String(err&&err.message||err))}</small></section>`}if(S._lv!==v){S._lv=v;const el=$('#view');el.classList.remove('enter');void el.offsetWidth;el.classList.add('enter');clearTimeout(S._lvt);S._lvt=setTimeout(()=>el.classList.remove('enter'),1100)}if(v==='org')cvMount();
@@ -2449,6 +2451,21 @@ document.addEventListener('change',e=>{const x=e.target;
 document.addEventListener('input',e=>{const x=e.target;if(x.id==='ck'){ckRender(x.value);return}if(x.closest&&x.closest('#whf')){if((S.whMode||S.R.mode||'end')==='end'&&(x.id==='wh4'||x.id==='wh1')){const l=(mins($('#wh4').value)-mins($('#wh1').value))/60;if(l>0)$('#wh5').value=+l.toFixed(2)}$('#whp').innerHTML=whPreview();return}if(x.id==='psq'){const q=x.value.trim().toLowerCase();let n=0;document.querySelectorAll('#pgrid .pc').forEach(c=>{const ok=!q||c.dataset.q.includes(q);c.hidden=!ok;if(ok)n++});$('#psc').textContent=n+(n===1?' card':' cards');$('#pnone').hidden=n>0;return}if(x.id==='pn'&&!$('#pk').dataset.touched){const w=x.value.trim().split(/\s+/).filter(Boolean);$('#pk').value=(w.length>1?w.map(s=>s[0]).join(''):(w[0]||'').slice(0,3)).replace(/[^A-Za-z]/g,'').slice(0,4).toUpperCase()}if(x.id==='pk')x.dataset.touched=1;if(x.dataset.w){S.W[x.dataset.w]=+x.value;const y=scrollY;render();const n=$('#w-'+x.dataset.w);n&&n.focus();scrollTo(0,y)}if(x.dataset.decn!==undefined)saveDec()});
 function saveDec(){const o={};document.querySelectorAll('[data-dec]').forEach(c=>{o[c.dataset.dec]={ok:c.checked,n:$('#decn'+c.dataset.dec).value}});try{localStorage.setItem('dude-dec',JSON.stringify(o))}catch(e){}}
 setInterval(()=>{document.querySelectorAll('[data-work]').forEach(n=>{if(ATT[n.dataset.work]?.in)n.textContent=clock(workMs(n.dataset.work))});document.querySelectorAll('[data-brk]').forEach(n=>{const b=ATT[n.dataset.brk]?.onBreak;if(b){const d=Date.now()-b.start,lim=BRK[b.type][1];n.textContent=clock(d);n.classList.toggle('over',!!lim&&d>lim*M)}});document.querySelectorAll('[data-brkt]').forEach(n=>n.textContent=dur(brkMs(n.dataset.brkt)));const mm=S.auth&&me();if(mm&&ATT[mm.id]?.onBreak&&brkLeft(mm.id)<=0){endBreak(false);render();toast(`Your ${dur(brkMax())} of break time for today is used up. Back to work, your timers are running again.`)}document.querySelectorAll('[data-brkl]').forEach(n=>n.textContent=dur(brkLeft(n.dataset.brkl)));document.querySelectorAll('[data-tm]').forEach(n=>{const t=T.find(x=>x.id===n.dataset.tm);if(t&&t.since)n.textContent=clock(el(t))});document.querySelectorAll('[data-tm2]').forEach(n=>{const t=T.find(x=>x.id===n.dataset.tm2);if(t)n.textContent=dur(el(t))})},1000);
+// ---- Dude for Mac: tells the app what to show in the menu bar, the Dock and notifications, and takes its commands
+if(NAT){let last='',known=null;const tell=(t,d)=>NAT.postMessage({t,d});
+ const state=()=>{const m=S.auth&&me(),a=m&&ATT[m.id];if(!a)return{on:false};const ob=a.onBreak,run=!!(a.in&&!a.out&&!ob),left=brkLeft(m.id);
+  return{on:true,name:m.name,st:a.leave?'leave':!a.in?'none':a.out?'out':ob?'break':'in',worked:run?0:workMs(m.id),since:run?Math.round((Date.now()-workMs(m.id))/1e3)*1e3:0,
+   brk:ob?{name:BRK[ob.type][0],start:+ob.start}:null,brks:run&&left>0?Object.entries(BRK).filter(([k])=>k!=='away').map(([k,[n,mn]])=>({k,n,mn})):[],
+   tm:T.filter(t=>t.a===m.id&&t.since).map(t=>({id:t.id,title:t.title,start:t.since-t.spent})),unread:unread()}};
+ setInterval(()=>{const s=state(),j=JSON.stringify(s);if(j!==last){last=j;tell('state',s)}
+  if(!s.on){known=null;return}const mine=NOTIFS.filter(n=>n.to===S.uid);
+  if(known)mine.filter(n=>!n.read&&!known.has(n.id)).slice(0,5).forEach(n=>tell('notify',{id:n.id,title:n.title||'Dude',body:n.body||''}));known=new Set(mine.map(n=>n.id))},1000);
+ const act=(a,id)=>{if(!S.auth)return false;const b=document.createElement('button');b.dataset.act=a;if(id)b.dataset.id=id;b.hidden=true;document.body.appendChild(b);b.click();b.remove();push();return true};
+ window.DudeApp={act,toast,beat:()=>pull(),flush:async()=>{await push();return true},
+  open:id=>{const t=T.find(x=>x.id===id);if(t&&canSee(t)){S.openId=id;drawer()}},
+  // the computer is about to sleep: save, start the break, then stay quiet until it wakes
+  sleep:async at=>{if(!S.auth)return true;await push();S.asleep=true;await apiCall('POST','/api/away',{at});return true},
+  wake:async at=>{S.asleep=false;if(!S.auth)return true;if(at)await apiCall('POST','/api/away',{at});await pull();return true}}}
 boot();
 }
 </script>

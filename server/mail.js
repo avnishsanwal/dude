@@ -20,7 +20,7 @@ function transport() {
 function wrap(title, bodyHtml, button) {
   return `<!doctype html><html><body style="margin:0;background:#f4f4f6;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#111">
 <div style="max-width:520px;margin:0 auto;padding:28px 16px">
-<div style="font-weight:700;font-size:15px;margin-bottom:14px"><span style="display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;border-radius:7px;background:#111;color:#fff;font-size:11px;margin-right:8px">DH</span>${esc(L.brand)}</div>
+<div style="font-weight:700;font-size:15px;margin-bottom:14px">${/^https:/.test(E.PUBLIC_URL || '') ? `<img src="${esc(E.PUBLIC_URL.replace(/\/+$/, ''))}/icon-192.png?v=2" width="26" height="26" alt="" style="vertical-align:middle;margin-right:8px;border:0">` : ''}${esc(L.brand)}</div>
 <div style="background:#fff;border-radius:14px;padding:26px;border:1px solid #e6e6ea">
 <h1 style="font-size:20px;margin:0 0 10px">${esc(title)}</h1>
 <div style="font-size:14.5px;line-height:1.6;color:#333">${bodyHtml}</div>

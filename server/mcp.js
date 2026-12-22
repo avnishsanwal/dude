@@ -12,7 +12,7 @@ const P = require('./pages');
 
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const SERVER = { name: 'dude', title: 'Dude (tasks, projects and attendance)', version: '1.1.0' };
+const SERVER = { name: 'dude', title: 'Dude (tasks, projects and attendance)', version: '1.1.1' };
 const SCOPES = ['dude.read', 'dude.write'];
 const ACCESS_TTL = 3600, REFRESH_TTL = 60 * 864e5, CODE_TTL = 6e5;
 const RATE = 120;
@@ -265,11 +265,11 @@ ${o.wantWrite ? '<label class="c"><input type="checkbox" name="read_only" value=
 <div class="r"><button class="b g" name="decision" value="deny">Cancel</button><button class="b" name="decision" value="allow">Allow</button></div></form>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Connect an app · Dude</title>
 <style>body{margin:0;font:15px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:#f4f4f6;color:#111;display:grid;place-items:center;min-height:100vh}
-.k{background:#fff;border:1px solid #e5e5ea;border-radius:20px;padding:30px;max-width:460px;margin:20px}.lg{display:flex;gap:10px;align-items:center;font-weight:700;margin-bottom:18px}.lg i{width:30px;height:30px;border-radius:9px;background:#111;color:#fff;display:grid;place-items:center;font-style:normal}
+.k{background:#fff;border:1px solid #e5e5ea;border-radius:20px;padding:30px;max-width:460px;margin:20px}.lg{display:flex;gap:10px;align-items:center;font-weight:700;margin-bottom:18px}.lg svg{width:30px;height:30px}
 h1{font-size:21px;margin:0 0 8px}.m{color:#555;margin:0 0 12px}ul{padding-left:18px;color:#333}.c{display:flex;gap:8px;align-items:center;margin:14px 0;font-size:14px}.r{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
 .b{background:#111;color:#fff;border:0;border-radius:11px;padding:11px 18px;font-weight:600;font-size:14px;cursor:pointer;text-decoration:none;display:inline-block}.b.g{background:#ececf0;color:#111}
-@media(prefers-color-scheme:dark){body{background:#0f0f12;color:#eee}.k{background:#18181b;border-color:#2a2a30}.m,ul{color:#bbb}.b{background:#fff;color:#111}.b.g{background:#2a2a30;color:#eee}.lg i{background:#fff;color:#111}}</style></head>
-<body><div class="k"><div class="lg"><i>D</i>Dude</div>${body}</div></body></html>`;
+@media(prefers-color-scheme:dark){body{background:#0f0f12;color:#eee}.k{background:#18181b;border-color:#2a2a30}.m,ul{color:#bbb}.b{background:#fff;color:#111}.b.g{background:#2a2a30;color:#eee}}</style></head>
+<body><div class="k"><div class="lg"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#111113"/><circle cx="134" cy="186" r="44" fill="#7c85e8"/><circle cx="134" cy="326" r="44" fill="#7c85e8"/><path fill="#fff" fill-rule="evenodd" d="M226 122h60a134 134 0 0 1 0 268h-60a18 18 0 0 1-18-18V140a18 18 0 0 1 18-18Zm46 64v140h14a70 70 0 0 0 0-140Z"/></svg>Dude</div>${body}</div></body></html>`;
 }
 function html(res, code, body) { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" }); res.end(body); }
 

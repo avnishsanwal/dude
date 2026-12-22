@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 1.1.1 (2026-12-22)
+
+### Added
+- **Dude for Mac** (`mac/`): Dude in its own window, with check-in, breaks, check-out and the running timer in the menu bar, Mac
+  notifications, an unread count on the Dock, ⌃⌥N to add a task from anywhere, and opening at login. Closing the window
+  keeps Dude running. When the Mac sleeps, the break starts at that moment instead of after a few minutes.
+- **One-click updates in Dude for Mac**: when a new version is released on GitHub, the app offers it. "Update Now" downloads
+  it, checks its signature, swaps it in and opens Dude again.
+- A download link for the Mac app in Settings → Notifications, shown to people on a Mac.
+
+### Changed
+- New logo: Grin, the `:D`. It's on the website, phone icons, emails, the Mac app and this repository (`docs/assets/logo/`).
+
+### Fixed
+- Checking in at the office by distance: browsers were told to block the location request.
+
 ## 1.1.0 (2026-12-22)
 
 ### Added (reports)

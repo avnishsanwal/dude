@@ -439,6 +439,20 @@ function tellUser(uid, title, body) {
   const id = 'n' + C.rnd(5);
   put('notifs/' + id, { id, to: uid, at: Date.now(), read: false, kind: 'att', title, body });
 }
+// Dude for Mac reports the moment the computer goes to sleep, so the break starts right then instead of after the
+// silence above. If the report couldn't be sent in time, the app sends it on waking with the moment it slept.
+function deviceAway(uid, at) {
+  const now = Date.now();
+  at = Math.min(now, +at || now);
+  if (now - at > 864e5 || !autoRules(uid).awayMs) return false; // owners can turn automatic breaks off
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: item('ws/tz') || 'Asia/Kolkata' }).format(at), k = 'att/' + day + '|' + uid, a = item(k);
+  if (!a || !ms(a.in) || ms(a.in) > at || a.out || a.leave || a.onBreak) return false;
+  if ((a.breaks || []).some(b => ms(b.end) >= at)) return false; // they were on a break then, or have been back since
+  const paused = stopTimers(uid, at, 'Timer paused: the computer went to sleep');
+  put(k, Object.assign({}, a, { onBreak: { type: 'away', start: { $d: at }, auto: true }, paused }));
+  tellUser(uid, 'You were put on a break', `Your computer went to sleep at ${clockAt(at)}, so you were put on a break. Click “Resume work” when you’re back.`);
+  return true;
+}
 function sweepAttendance(now = Date.now()) {
   let tz = item('ws/tz') || 'Asia/Kolkata', today;
   try { today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now); } catch (e) { today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now); }
@@ -1100,6 +1114,17 @@ async function api(req, res, url) {
     startSession(req, res, u.id);
     return send(res, 200, { me: u.id });
   }
+  if (p === '/api/app-signin' && m === 'POST') { // Dude for Mac trades its one-time code from Google sign-in for a session
+    if (limited(req, 'appsignin')) return send(res, 429, { error: 'Too many attempts. Wait 15 minutes and try again.' });
+    const h = sha(String(b.code || '')), x = appCodes.get(h); appCodes.delete(h);
+    if (!x || Date.now() - x.t > 12e4 || crypto.createHash('sha256').update(String(b.verifier || '')).digest('base64url') !== x.app) return send(res, 401, { error: 'That sign-in expired. Try again.' });
+    if (x.uid) {
+      const u = C.enter(x.ws) ? item('users/' + x.uid) : null;
+      if (!u || u.status !== 'Active') return send(res, 403, { error: 'This account is deactivated. Ask your workspace owner.' });
+      startSession(req, res, u.id);
+    }
+    return send(res, 200, { to: x.to });
+  }
   if (p === '/api/logout' && m === 'POST') {
     const t = cookieOf(req, 'dude_sid'); if (t) { delete C.DIR.sessions[sha(t)]; C.saveDir(); }
     return send(res, 200, {}, { 'Set-Cookie': 'dude_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
@@ -1210,6 +1235,10 @@ async function api(req, res, url) {
     save();
     const fix = rejected.map(k => Object.assign(D.items[k] && !D.items[k].del ? { k, v: D.items[k].v } : { k, del: true }, why[k] ? { why: why[k] } : {})); // so the app can undo it
     return send(res, 200, { rev: D.rev, rejected: fix });
+  }
+  if (p === '/api/away' && m === 'POST') { // from Dude for Mac, when the computer goes to sleep
+    const ok = deviceAway(me.id, b.at); if (ok) save();
+    return send(res, 200, { ok });
   }
   if (p === '/api/password' && m === 'POST') {
     if (limited(req, 'pw', 10)) return send(res, 429, { error: 'Too many attempts. Try again later.' });
@@ -1340,12 +1369,22 @@ function postForm(url, form) {
     rq.on('error', bad); rq.on('timeout', () => rq.destroy(new Error('timeout'))); rq.end(body);
   });
 }
+// Dude for Mac: Google doesn't allow signing in inside an app's window, so the app opens the browser and gets a one-time
+// code back on its own address. Only the app that started the sign-in can use it (it holds the secret behind `app`).
+const appCodes = new Map(); // sha(code) -> { app, uid, ws, to, t }
+const G_CLEAR = { 'Set-Cookie': 'dude_g=; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=0' };
+function toApp(res, app, to, u) {
+  for (const [k, v] of appCodes) if (Date.now() - v.t > 12e4) appCodes.delete(k);
+  const code = rnd(24);
+  appCodes.set(sha(code), { app, to, t: Date.now(), uid: u ? u.id : '', ws: u ? C.wsId() : '' });
+  return redirect(res, 'dude-mac://signin?code=' + code, G_CLEAR);
+}
 const safeNext = n => (typeof n === 'string' && /^\/(?!\/)[\w\-./?=&%:+~]*$/.test(n) ? n : '');
 async function google(req, res, url) {
   if (!googleReady()) return gFail(res, 'Google sign-in isn’t set up yet. Use your email and password.');
   const cb = PUBLIC_URL + '/auth/google/callback';
   if (url.pathname === '/auth/google') {
-    const id = rnd(18), st = { state: rnd(24), nonce: rnd(24), verifier: rnd(48), t: Date.now(), company: clean(url.searchParams.get('company'), 40), signup: url.searchParams.get('signup') === '1', invite: url.searchParams.get('invite') === '1', next: safeNext(url.searchParams.get('next')) };
+    const id = rnd(18), st = { state: rnd(24), nonce: rnd(24), verifier: rnd(48), t: Date.now(), company: clean(url.searchParams.get('company'), 40), signup: url.searchParams.get('signup') === '1', invite: url.searchParams.get('invite') === '1', next: safeNext(url.searchParams.get('next')), app: /^[\w-]{43}$/.test(url.searchParams.get('app') || '') ? url.searchParams.get('app') : '' };
     gPending.set(id, st);
     for (const [k, v] of gPending) if (Date.now() - v.t > 6e5) gPending.delete(k);
     const q = new URLSearchParams({ client_id: G_ID, response_type: 'code', scope: 'openid email profile', redirect_uri: cb, state: st.state, nonce: st.nonce,
@@ -1354,38 +1393,41 @@ async function google(req, res, url) {
   }
   if (url.pathname === '/auth/google/callback') {
     const id = cookieOf(req, 'dude_g'), st = gPending.get(id); gPending.delete(id);
-    if (url.searchParams.get('error')) return gFail(res, 'Google sign-in was cancelled.');
+    const no = msg => st && st.app ? redirect(res, 'dude-mac://signin?error=' + encodeURIComponent(msg), G_CLEAR) : gFail(res, msg);
+    if (url.searchParams.get('error')) return no('Google sign-in was cancelled.');
     const state = String(url.searchParams.get('state') || '');
-    if (!st || state.length !== st.state.length || !crypto.timingSafeEqual(Buffer.from(state), Buffer.from(st.state)) || Date.now() - st.t > 6e5) return gFail(res, 'That Google sign-in expired. Try again.');
+    if (!st || state.length !== st.state.length || !crypto.timingSafeEqual(Buffer.from(state), Buffer.from(st.state)) || Date.now() - st.t > 6e5) return no('That Google sign-in expired. Try again.');
     let claims;
     try {
       const r = await postForm('https://oauth2.googleapis.com/token', { code: url.searchParams.get('code') || '', client_id: G_ID, client_secret: G_SECRET, redirect_uri: cb, grant_type: 'authorization_code', code_verifier: st.verifier });
       if (r.status !== 200 || !r.json.id_token) throw new Error('token');
       // straight from Google's token endpoint over TLS with our secret, so (OIDC Core 3.1.3.7) we check the claims rather than the signature
       claims = JSON.parse(Buffer.from(r.json.id_token.split('.')[1], 'base64url').toString());
-    } catch (e) { return gFail(res, 'Couldn’t reach Google to finish signing in. Try again.'); }
+    } catch (e) { return no('Couldn’t reach Google to finish signing in. Try again.'); }
     if (!['accounts.google.com', 'https://accounts.google.com'].includes(claims.iss) || claims.aud !== G_ID || +claims.exp * 1000 < Date.now() || claims.nonce !== st.nonce)
-      return gFail(res, 'Google’s answer didn’t check out. Try again.');
+      return no('Google’s answer didn’t check out. Try again.');
     const email = String(claims.email || '').trim().toLowerCase();
-    if (!email || !(claims.email_verified === true || claims.email_verified === 'true')) return gFail(res, 'Your Google account’s email isn’t verified, so it can’t be used to sign in.');
+    if (!email || !(claims.email_verified === true || claims.email_verified === 'true')) return no('Your Google account’s email isn’t verified, so it can’t be used to sign in.');
     let u = enterByEmail(email) ? userByEmail(email) : null;
-    if (u && u.status !== 'Active') return gFail(res, 'This account is deactivated. Ask your workspace owner.');
+    if (u && u.status !== 'Active') return no('This account is deactivated. Ask your workspace owner.');
     if (!u) {
       // Google has proved the email. Invited somewhere? Let them choose (or join straight away from an invite link).
       const inv = invitesFor(email), name = clean(claims.name, 60);
       if (inv.length === 1 && st.invite) u = joinInvite(inv[0].id, email, { name, google: claims.sub });
       else if (inv.length) {
         const t = newSignup({ email, google: claims.sub, name, verified: true }, 1);
+        if (st.app) return toApp(res, st.app, '/#v/' + t);
         return redirect(res, '/#v/' + t, { 'Set-Cookie': 'dude_g=; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=0' });
       }
     }
     if (!u) {
-      if (!ALLOW_SIGNUP) return gFail(res, `There’s no Dude account for ${email}. Ask your workspace owner to invite you.`);
+      if (!ALLOW_SIGNUP) return no( `There’s no Dude account for ${email}. Ask your workspace owner to invite you.`);
       // a brand-new person: one click makes their organization; they fill in the details on the next screens
       u = C.createCompany({ company: st.company, name: clean(claims.name, 60), email, google: claims.sub, onboard: true });
       console.log(`New workspace (Google): ${C.wsName()} (${C.wsId()})`);
     }
     if (!u.google) put('users/' + u.id, Object.assign({}, u, { google: claims.sub }));
+    if (st.app) { save(true); return toApp(res, st.app, st.next || '/', u); }
     startSession(req, res, u.id);
     res.setHeader('Set-Cookie', [res.getHeader('Set-Cookie'), 'dude_g=; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=0']);
     save(true);
@@ -1412,7 +1454,7 @@ function servePage(req, res, url) {
 // ---------- static files ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.ico': 'image/x-icon' };
 const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
-const SEC = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Content-Security-Policy': CSP };
+const SEC = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)', 'Content-Security-Policy': CSP };
 function serveStatic(req, res, url) {
   let rel = decodeURIComponent(url.pathname);
   if (rel === '/' || !path.extname(rel)) rel = '/index.html';
