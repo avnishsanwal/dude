@@ -62,7 +62,8 @@ for (let i = 0; i < 5 && link?.startsWith('http'); i++) { const r = await fetch(
 ok(link?.startsWith('dude-mac://signin?code='), 'the server sends the browser back to the app: ' + String(link).slice(0, 60));
 if (link) spawn('rundll32', ['url.dll,FileProtocolHandler', link], { env: { ...process.env, DUDE_URL: B } });
 ok(await until(async () => /Not checked in/.test(await cmd('bar')), 20000), 'Google sign-in signs the app in: ' + await cmd('bar'));
-await cmd(`js await fetch('/api/logout',{method:'POST'});location.reload()`); ok(await until(async () => /not signed in/.test(await cmd('bar'))), 'signing out clears the tray');
+await cmd(`js window.__old=1;await fetch('/api/logout',{method:'POST'});location.reload()`); await until(async () => await cmd(`js return document.readyState+!window.__old+/password/i.test(document.body.innerText)`) === 'completetruetrue');
+ok(await until(async () => /not signed in/.test(await cmd('bar'))), 'signing out clears the tray');
 await cmd(`js await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'m@x.test',password:'longpass9'})});location.reload()`);
 ok(await until(async () => /Not checked in/.test(await cmd('bar'))), 'signed in: not checked in yet');
 let m = await cmd('menu'); ok(/Check in/.test(m) && /New task/.test(m) && !/Check out/.test(m), 'menu before check-in: ' + m);
