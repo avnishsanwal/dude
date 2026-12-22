@@ -56,8 +56,10 @@ namespace DudeApp
         bool started;
         protected override void SetVisibleCore(bool value)
         {
-            if (!started && value) { started = true; if (background) { value = false; if (!IsHandleCreated) CreateHandle(); } BeginInvoke(new Action(Start)); } // started with Windows: only the tray icon
+            bool first = !started && value; started |= value;
+            if (first && background) { value = false; if (!IsHandleCreated) CreateHandle(); } // started with Windows: only the tray icon
             base.SetVisibleCore(value);
+            if (first) BeginInvoke(new Action(Start));
         }
         async void Start()
         {

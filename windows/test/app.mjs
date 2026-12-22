@@ -79,6 +79,8 @@ ok(await until(async () => /Test from lead/.test(await cmd('note'))), 'a notific
 await cmd('pick New task'); ok(await until(async () => /true/i.test(await cmd(`js return String(!!document.querySelector('#layer .modal'))`))), 'New task opens the form'); await snap('4-new');
 await cmd(`js document.querySelector('#layer').innerHTML=''`);
 await cmd(`js location.hash='#settings'`); await until(async () => /On this device/.test(await cmd(`js [...document.querySelectorAll('button,a')].find(x=>/^Notifications$/.test(x.textContent.trim()))?.click();return document.body.innerText`)));
+await cmd(`js DudeApp.act('pmenu')`); ok(/Help/.test(await cmd(`js return document.querySelector('#pm').innerText`)) && !/Install/.test(await cmd(`js return document.querySelector('#pm').innerText`)), 'no Install app in the profile menu'); await cmd(`js document.querySelector('#pm').remove()`);
+ok(!/Install Dude as an app/.test(await text()), 'no Install app in settings');
 ok(/Shown by Dude for Windows/.test(await text()), 'settings page knows it is the Windows app'); ok(!/couldn’t be shown/.test(await text()), 'pages draw');
 await cmd('suspend'); let a = await att(); ok(a.onBreak?.type === 'away', 'sleep puts them on a break before the computer stops: ' + JSON.stringify(a.onBreak));
 await cmd('resume'); ok(await until(async () => /break Away/.test(await cmd('bar'))), 'after waking the tray shows the break'); ok((await att()).onBreak, 'still on a break until they resume');

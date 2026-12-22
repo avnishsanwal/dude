@@ -25,16 +25,13 @@ namespace DudeApp
         const string Repo = "https://github.com/avnishsanwal/dude/releases";
         public static readonly string Current = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
 
-        static string Env(string k)
-        {
 #if TESTHOOKS
-            return Environment.GetEnvironmentVariable(k);
+        static readonly string TestFeed = Environment.GetEnvironmentVariable("DUDE_FEED"), Key = Environment.GetEnvironmentVariable("DUDE_PUBKEY") ?? PublicKey;
 #else
-            return null;
+        const string TestFeed = null, Key = PublicKey;
 #endif
-        }
-        static string Feed => (Env("DUDE_FEED") ?? Repo + "/latest/download") + "/update-windows.json";
-        static string Setup(string v) => (Env("DUDE_FEED") ?? Repo + "/download/v" + v) + "/Dude-Setup.exe";
+        static string Feed => (TestFeed ?? Repo + "/latest/download") + "/update-windows.json";
+        static string Setup(string v) => (TestFeed ?? Repo + "/download/v" + v) + "/Dude-Setup.exe";
 
         public static bool Newer(string a, string b) => new Version(a) > new Version(b);
         static bool Trusted(UpdateInfo i)
@@ -42,7 +39,7 @@ namespace DudeApp
             if (i?.version == null || i.sha256 == null || i.sig == null || !Regex.IsMatch(i.version, @"^\d{1,5}\.\d{1,5}\.\d{1,5}\z")) return false;
             try
             {
-                var k = Convert.FromBase64String(Env("DUDE_PUBKEY") ?? PublicKey); if (k.Length != 64) return false;
+                var k = Convert.FromBase64String(Key); if (k.Length != 64) return false;
                 using (var e = ECDsa.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, Q = new ECPoint { X = k.Take(32).ToArray(), Y = k.Skip(32).ToArray() } }))
                     return e.VerifyData(Encoding.UTF8.GetBytes($"dude-windows\n{i.version}\n{i.sha256}\n{i.notes ?? ""}"), Convert.FromBase64String(i.sig), HashAlgorithmName.SHA256);
             }
