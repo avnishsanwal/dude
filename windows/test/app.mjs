@@ -90,8 +90,13 @@ ok(/visible=False/.test(await cmd('close')), 'closing the window hides it'); awa
 a = await att(); ok(!a.onBreak && a.breaks.length === 2, 'window closed for 80s with a 1-minute limit: no break');
 await new Promise(r => spawn(EXE, [], { env: { ...process.env, DUDE_URL: B } }).on('exit', r)); ok(/True/.test(await cmd('visible')), 'opening Dude again shows the running window');
 await cmd('pick Quit Dude'); ok(await until(async () => /Quit Dude while you’re checked in/.test(await cmd('dialog'))), 'quitting while checked in asks first'); await sleep(300); await snap('6-quit'); await cmd('press Keep running');
-await cmd('pick Check out'); ok(await until(async () => (await att())?.out), 'check out from the tray');
-ending = true; const gone = new Promise(r => app.on('exit', r)); app.stdin.write('pick Quit Dude\n'); ok(await Promise.race([gone.then(() => true), sleep(8000)]), 'Quit closes the app'); 
+await cmd('pick Check out'); ok(await until(async () => (await att())?.out), 'check out from the tray'); ok(await until(async () => /Checked out/.test(await cmd('bar'))), 'tray shows checked out');
+// the page's own questions
+for (const [code, press, want] of [['confirm("Delete it?")', 'OK', 'true'], ['confirm("Delete it?")', 'Cancel', 'false'], ['prompt("New name","Banner")', 'Save', 'Banner']]) {
+  await cmd(`js setTimeout(()=>{window.__r=String(${code})},0)`); ok(await until(async () => /Delete it|New name/.test(await cmd('dialog'))), 'the page can ask: ' + code); await cmd('press ' + press);
+  ok(await until(async () => await cmd('js return window.__r') === want), `${code} + ${press} answers ${want}`);
+}
+ending = true; const gone = new Promise(r => app.on('exit', r)); app.stdin.write('pick Quit Dude\n'); ok(await Promise.race([gone.then(() => true), sleep(8000)]), 'Quit closes the app');
 // started with Windows
 ok(await start('--background'), 'starts in the background'); ok(await until(async () => /Checked out/.test(await cmd('bar')), 15000), 'still signed in, and the tray works with no window: ' + await cmd('bar')); ok(/False/.test(await cmd('visible')), 'no window is shown');
 ok(/True/.test(await cmd('show')), 'the window opens from the tray'); await sleep(1500); await snap('7-from-background');

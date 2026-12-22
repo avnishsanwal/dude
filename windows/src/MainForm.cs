@@ -119,7 +119,8 @@ namespace DudeApp
         {
             if (e.Kind == CoreWebView2ScriptDialogKind.Beforeunload) { e.Accept(); return; }
             var wait = e.GetDeferral(); // shown after this event ends, as the page engine can't run a window inside it
-            BeginInvoke(new Action(() => { using (wait) if (e.Kind == CoreWebView2ScriptDialogKind.Alert) Ask.Show(this, "Dude", e.Message); else if (e.Kind == CoreWebView2ScriptDialogKind.Confirm && Ask.Show(this, "Are you sure?", e.Message, "OK", "Cancel")) e.Accept(); }));
+            BeginInvoke(new Action(() => { using (wait) if (e.Kind == CoreWebView2ScriptDialogKind.Alert) Ask.Show(this, "Dude", e.Message); else if (e.Kind == CoreWebView2ScriptDialogKind.Confirm && Ask.Show(this, "Are you sure?", e.Message, "OK", "Cancel")) e.Accept();
+                else if (e.Kind == CoreWebView2ScriptDialogKind.Prompt && Ask.Input(this, e.Message, "", e.DefaultText) is string t) { e.ResultText = t; e.Accept(); } }));
         }
         public void Open() { Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); Native.SetForegroundWindow(Handle); }
         public void Incoming(string text) { if (text.StartsWith(Program.Scheme + ":")) SignedIn(text); Open(); }
