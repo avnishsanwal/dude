@@ -8,5 +8,5 @@ KEY=$(swift sign-update.swift key)
 grep -q "publicKey = \"$KEY\"" Sources/Updater.swift || { echo "This Mac's update key isn't the one the app trusts." >&2; exit 1; }
 ./build.sh
 V=$(plutil -extract CFBundleShortVersionString raw build/Dude.app/Contents/Info.plist)
-swift sign-update.swift build/Dude-Mac.zip "$V" "$1" > build/update.json
-echo "Ready: gh release create v$V mac/build/Dude-Mac.zip mac/build/update.json"
+swift sign-update.swift build/Dude.dmg "$V" "$1" > build/update-mac.json
+echo "Ready: gh release create v$V mac/build/Dude.dmg mac/build/update-mac.json"

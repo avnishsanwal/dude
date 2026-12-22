@@ -13,7 +13,7 @@ Tasks that time themselves, live attendance, private projects, team reports and 
 [![MCP](https://img.shields.io/badge/MCP-built--in-ff3df2?style=for-the-badge)](docs/MCP.md)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-ffd36b?style=for-the-badge)](CONTRIBUTING.md)
 
-[**Live app**](https://project.dudehub.in) · [**Download for Mac**](https://github.com/avnishsanwal/dude/releases/latest/download/Dude-Mac.zip) · [**Download for Windows**](https://github.com/avnishsanwal/dude/releases/latest/download/Dude-Setup.exe) · [**Self-host in 60 seconds**](#-self-hosting) · [**Connect your AI**](docs/MCP.md) · [**Architecture**](docs/ARCHITECTURE.md) · [**Contribute**](CONTRIBUTING.md)
+[**Live app**](https://project.dudehub.in) · **Download:** [macOS](https://github.com/avnishsanwal/dude/releases/latest/download/Dude.dmg) or [Windows](https://github.com/avnishsanwal/dude/releases/latest/download/Dude-Setup.exe) · [**Self-host in 60 seconds**](#-self-hosting) · [**Connect your AI**](docs/MCP.md) · [**Architecture**](docs/ARCHITECTURE.md) · [**Contribute**](CONTRIBUTING.md)
 
 <br>
 
@@ -172,8 +172,7 @@ Ask in plain words: *"Who is late today?"*, *"Which tasks are over estimate?"*, 
 | 📣 **Staying in the loop** | Announcements with read receipts, a morning email, an evening team summary and a weekly owner report. |
 | 📅 **Calendar feed** | A private link that shows due dates, leave and holidays in Google Calendar, Outlook or Apple Calendar. |
 | 🧾 **Activity log** | Owners see every saved change: who made it and what changed. |
-| 💻 **Dude for Mac** | Check in, take breaks and see your timer from the menu bar. Breaks start when the Mac sleeps, and updates take one click. See [mac/](mac/README.md). |
-| 🪟 **Dude for Windows** | The same from beside the clock: check-in, breaks, your timer, sleep detection and one-click updates. See [windows/](windows/README.md). |
+| 💻 **Desktop app** | Check in, take breaks and see your timer from the menu bar on [macOS](mac/README.md) or beside the clock on [Windows](windows/README.md). Breaks start when the computer sleeps, and updates take one click. |
 | 🧩 **Apps** | Turn modules (attendance, planner, Dude of the Month, AI) on or off per workspace. |
 
 ---
@@ -344,8 +343,8 @@ dude/
 │   ├── crm.js              # DudeHub CRM client
 │   ├── mail.js             # Email (SMTP via nodemailer)
 │   └── pages.js            # Legal pages
-├── mac/                    # Dude for Mac (Swift)
-├── windows/                # Dude for Windows (C#)
+├── mac/                    # macOS app (Swift)
+├── windows/                # Windows app (C#)
 ├── docs/                   # Architecture, self-hosting, MCP guide, images
 ├── Dockerfile              # Non-root, read-only, health-checked image
 ├── docker-compose.yml

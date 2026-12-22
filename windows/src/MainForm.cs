@@ -29,7 +29,7 @@ namespace DudeApp
         int ticks; bool quitting, updating, ready; string offered; DateTime offeredAt;
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
 
-        // the page talks to the app the same way it does in Dude for Mac
+        // the page talks to the app the same way it does in the Mac app
         const string Shim = "if(window===window.top)window.webkit={messageHandlers:{dude:{postMessage:m=>window.chrome.webview.postMessage(JSON.stringify(m))}}};";
 
         public static Icon LoadIcon(int size) { using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("dude.ico")) return new Icon(s, size, size); }

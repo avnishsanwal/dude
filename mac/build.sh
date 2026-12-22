@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds Dude for Mac (Apple silicon and Intel) into mac/build/. Needs only Apple's command line tools (xcode-select --install).
-#   ./build.sh        the app and a zip to share
+# Builds the Mac app (Apple silicon and Intel) into mac/build/. Needs only Apple's command line tools (xcode-select --install).
+#   ./build.sh        the app and Dude.dmg to share
 #   ./build.sh test   a build for this Mac that takes test commands, in build/test/
 # To sign with an Apple Developer ID: SIGN_ID="Developer ID Application: …" ./build.sh
 set -eu
@@ -22,5 +22,5 @@ if [ "$SIGN_ID" = - ]; then codesign --force --sign - "$APP"
 else codesign --force --options runtime --timestamp --entitlements entitlements.plist --sign "$SIGN_ID" "$APP"; fi
 codesign --verify --strict "$APP"
 rm -rf "$TMP"
-[ "${1:-}" = test ] || ditto -c -k --keepParent "$APP" "$OUT/Dude-Mac.zip"
+[ "${1:-}" = test ] || ./dmg.sh "$APP" "$OUT/Dude.dmg"
 echo "Built mac/$APP"

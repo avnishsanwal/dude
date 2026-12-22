@@ -1,6 +1,6 @@
 // Signs a Mac release so installed apps accept it. Used by mac/release.sh.
 //   swift sign-update.swift key                         makes the key if there isn't one, and prints its public half
-//   swift sign-update.swift <zip> <version> <notes>     prints update.json
+//   swift sign-update.swift <Dude.dmg> <version> <notes>     prints update-mac.json
 // The private key lives outside the repository, readable only by you. Anyone who has it can publish updates: keep a safe copy.
 import CryptoKit
 import Foundation

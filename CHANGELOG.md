@@ -4,10 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 1.2.1 (2026-12-22)
+
+### Changed
+- On macOS, Dude now comes as `Dude.dmg`: open it and drag Dude onto Applications. It replaces `Dude-Mac.zip`. Mac apps from
+  1.1.1 and 1.2.0 can't fetch the new file, so install this version by hand once. One-click updates continue from there.
+- The app is simply called Dude on every platform.
+
 ## 1.2.0 (2026-12-22)
 
 ### Added
-- **Dude for Windows** (`windows/`): check in, breaks and your timer from beside the clock, breaks that start when the computer
+- **Windows app** (`windows/`): check in, breaks and your timer from beside the clock, breaks that start when the computer
   sleeps, notifications, and one-click updates.
 - A download link for the Windows app in Settings → Notifications, shown to people on Windows.
 
@@ -17,10 +24,10 @@ All notable changes to this project are documented here. The format follows [Kee
 ## 1.1.1 (2026-12-22)
 
 ### Added
-- **Dude for Mac** (`mac/`): Dude in its own window, with check-in, breaks, check-out and the running timer in the menu bar, Mac
+- **Mac app** (`mac/`): Dude in its own window, with check-in, breaks, check-out and the running timer in the menu bar, Mac
   notifications, an unread count on the Dock, ⌃⌥N to add a task from anywhere, and opening at login. Closing the window
   keeps Dude running. When the Mac sleeps, the break starts at that moment instead of after a few minutes.
-- **One-click updates in Dude for Mac**: when a new version is released on GitHub, the app offers it. "Update Now" downloads
+- **One-click updates in the Mac app**: when a new version is released on GitHub, the app offers it. "Update Now" downloads
   it, checks its signature, swaps it in and opens Dude again.
 - A download link for the Mac app in Settings → Notifications, shown to people on a Mac.
 

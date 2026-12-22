@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 import Security
 
-/// One-click updates from Dude's GitHub releases. Each release carries update.json, signed with a key only the maintainers hold.
+/// One-click updates from Dude's GitHub releases. Each release carries update-mac.json, signed with a key only the maintainers hold.
 /// The app installs a file only if that signature is right, the file matches it and the version is newer.
 final class Updater {
     struct Info: Decodable { let version: String; let sha256: String; let sig: String; let notes: String? }
@@ -24,8 +24,8 @@ final class Updater {
         return nil
         #endif
     }
-    private var feed: URL { URL(string: Updater.env("DUDE_FEED").map { $0 + "/update.json" } ?? Updater.repo + "/latest/download/update.json")! }
-    private func file(_ v: String) -> URL { URL(string: Updater.env("DUDE_FEED").map { $0 + "/Dude-Mac.zip" } ?? Updater.repo + "/download/v\(v)/Dude-Mac.zip")! }
+    private var feed: URL { URL(string: Updater.env("DUDE_FEED").map { $0 + "/update-mac.json" } ?? Updater.repo + "/latest/download/update-mac.json")! }
+    private func file(_ v: String) -> URL { URL(string: Updater.env("DUDE_FEED").map { $0 + "/Dude.dmg" } ?? Updater.repo + "/download/v\(v)/Dude.dmg")! }
 
     static func newer(_ a: String, than b: String) -> Bool {
         let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
@@ -65,14 +65,18 @@ final class Updater {
         guard !here.path.contains("/AppTranslocation/"), fm.isWritableFile(atPath: here.deletingLastPathComponent().path) else {
             throw Problem("Move Dude to your Applications folder, open it from there and try again.")
         }
-        let zip = try await get(file(i.version))
-        guard Updater.trusted(i), SHA256.hash(data: zip).map({ String(format: "%02x", $0) }).joined() == i.sha256 else { throw Problem("The download didn’t match the update, so nothing was changed. Try again.") }
+        let dmg = try await get(file(i.version))
+        guard Updater.trusted(i), SHA256.hash(data: dmg).map({ String(format: "%02x", $0) }).joined() == i.sha256 else { throw Problem("The download didn’t match the update, so nothing was changed. Try again.") }
         // a folder on the same disk as the app, so the swap is a single step
         let tmp = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: here, create: true)
         defer { try? fm.removeItem(at: tmp) }
-        let z = tmp.appendingPathComponent("Dude-Mac.zip"), new = tmp.appendingPathComponent("Dude.app")
-        try zip.write(to: z)
-        try await Task.detached { try Updater.run("/usr/bin/ditto", ["-x", "-k", z.path, tmp.path]) }.value
+        let file = tmp.appendingPathComponent("Dude.dmg"), disk = tmp.appendingPathComponent("disk"), new = tmp.appendingPathComponent("Dude.app")
+        try dmg.write(to: file)
+        try await Task.detached {
+            try Updater.run("/usr/bin/hdiutil", ["attach", "-quiet", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", disk.path, file.path])
+            defer { try? Updater.run("/usr/bin/hdiutil", ["detach", "-quiet", "-force", disk.path]) }
+            try Updater.run("/usr/bin/ditto", [disk.appendingPathComponent("Dude.app").path, new.path])
+        }.value
         let info = NSDictionary(contentsOf: new.appendingPathComponent("Contents/Info.plist"))
         guard info?["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier, info?["CFBundleShortVersionString"] as? String == i.version, Updater.intact(new) else {
             throw Problem("The new version looks damaged, so nothing was changed. Try again.")

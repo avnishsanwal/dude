@@ -1,4 +1,4 @@
-# Dude for Windows
+# Dude on Windows
 
 A small Windows app around your Dude server. It shows the same Dude as the browser and adds what a browser can't do:
 

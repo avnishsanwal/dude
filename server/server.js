@@ -439,7 +439,7 @@ function tellUser(uid, title, body) {
   const id = 'n' + C.rnd(5);
   put('notifs/' + id, { id, to: uid, at: Date.now(), read: false, kind: 'att', title, body });
 }
-// Dude for Mac reports the moment the computer goes to sleep, so the break starts right then instead of after the
+// The Mac app reports the moment the computer goes to sleep, so the break starts right then instead of after the
 // silence above. If the report couldn't be sent in time, the app sends it on waking with the moment it slept.
 function deviceAway(uid, at) {
   const now = Date.now();
@@ -1114,7 +1114,7 @@ async function api(req, res, url) {
     startSession(req, res, u.id);
     return send(res, 200, { me: u.id });
   }
-  if (p === '/api/app-signin' && m === 'POST') { // Dude for Mac trades its one-time code from Google sign-in for a session
+  if (p === '/api/app-signin' && m === 'POST') { // The Mac app trades its one-time code from Google sign-in for a session
     if (limited(req, 'appsignin')) return send(res, 429, { error: 'Too many attempts. Wait 15 minutes and try again.' });
     const h = sha(String(b.code || '')), x = appCodes.get(h); appCodes.delete(h);
     if (!x || Date.now() - x.t > 12e4 || crypto.createHash('sha256').update(String(b.verifier || '')).digest('base64url') !== x.app) return send(res, 401, { error: 'That sign-in expired. Try again.' });
@@ -1236,7 +1236,7 @@ async function api(req, res, url) {
     const fix = rejected.map(k => Object.assign(D.items[k] && !D.items[k].del ? { k, v: D.items[k].v } : { k, del: true }, why[k] ? { why: why[k] } : {})); // so the app can undo it
     return send(res, 200, { rev: D.rev, rejected: fix });
   }
-  if (p === '/api/away' && m === 'POST') { // from Dude for Mac, when the computer goes to sleep
+  if (p === '/api/away' && m === 'POST') { // from the desktop apps, when the computer goes to sleep
     const ok = deviceAway(me.id, b.at); if (ok) save();
     return send(res, 200, { ok });
   }
@@ -1369,7 +1369,7 @@ function postForm(url, form) {
     rq.on('error', bad); rq.on('timeout', () => rq.destroy(new Error('timeout'))); rq.end(body);
   });
 }
-// Dude for Mac: Google doesn't allow signing in inside an app's window, so the app opens the browser and gets a one-time
+// The Mac app: Google doesn't allow signing in inside an app's window, so the app opens the browser and gets a one-time
 // code back on its own address. Only the app that started the sign-in can use it (it holds the secret behind `app`).
 const appCodes = new Map(); // sha(code) -> { app, uid, ws, to, t }
 const G_CLEAR = { 'Set-Cookie': 'dude_g=; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=0' };
