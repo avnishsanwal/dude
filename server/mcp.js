@@ -12,7 +12,7 @@ const P = require('./pages');
 
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const SERVER = { name: 'dude', title: 'Dude (tasks, projects and attendance)', version: '1.0.0' };
+const SERVER = { name: 'dude', title: 'Dude (tasks, projects and attendance)', version: '1.1.0' };
 const SCOPES = ['dude.read', 'dude.write'];
 const ACCESS_TTL = 3600, REFRESH_TTL = 60 * 864e5, CODE_TTL = 6e5;
 const RATE = 120;
@@ -57,6 +57,7 @@ function authenticate(req, res) {
   if (key.exp && key.exp < Date.now()) { unauthorized(req, res, 'The access token has expired. Refresh it.'); return null; }
   const user = C.U(key.uid);
   if (!user || user.status !== 'Active') { unauthorized(req, res, 'The person this key belongs to no longer has access.'); return null; }
+  C.ctx().by = user.id; // the audit log notes who made each change
   if (!enabled()) { unauthorized(req, res, 'AI assistant access is switched off for this workspace.'); return null; }
   const now = Date.now(), arr = (hits.get(key.id) || []).filter(t => now - t < 6e4);
   if (arr.length >= RATE) { json(res, 429, { jsonrpc: '2.0', id: null, error: { code: -32002, message: 'Too many requests. Please slow down.' } }); return null; }

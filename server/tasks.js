@@ -52,6 +52,9 @@ function view(t, full) {
     timer_running: !!t.since, parent: t.parent || null,
   };
   if (t.crm) v.crm_lead = t.crm;
+  const b = blockers(t); if (b.length) v.blocked_by = b.map(x => x.id);
+  if (t.rep) v.repeats = REPN[t.rep.every];
+  if (t.start) v.start = t.start;
   if (full) {
     v.description = t.desc || '';
     v.checklist = (t.check || []).map(c => ({ text: c.x || c.t || c.text, done: !!(c.d || c.done) }));
@@ -107,7 +110,7 @@ function create(me, a) {
   const t = {
     id, title, p: p.key, s: 'todo', a: asg.id, by: me.id, pri, due: dueFrom(a.due), est: Math.max(0.5, +a.estimate_hours || 2), spent: 0, since: null,
     parent: a.parent ? getTask(a.parent).id : null, labels: [], desc: C.clean(a.description, 5000), check: [], files: [], cmts: [], rel: [],
-    log: [lg(`Created by ${me.name} via AI assistant`)],
+    log: [lg(`Created by ${me.name} via AI assistant`)], at: Date.now(),
   };
   if (a.crm_lead) t.crm = a.crm_lead;
   C.put('tasks/' + id, t);
@@ -121,9 +124,20 @@ function mayChange(me, t) {
   if (me.role === 'Member' && t.a !== me.id && t.by !== me.id) throw new ToolError('You can only change tasks assigned to you or created by you.');
 }
 
+// projects can require sign-off: then only the project lead, an owner, or whoever handed the task out marks it done
+function maySignOff(u, t) {
+  const pm = C.item('pm/' + t.p);
+  if (!pm || !pm.signoff) return true;
+  return u.role === 'Owner' || pm.lead === u.id || (t.by === u.id && t.by !== t.a);
+}
 function move(me, t, to) {
   if (!ST[to]) throw new ToolError('Status must be one of: ' + Object.keys(ST).join(', '));
   if (t.s === to) return;
+  if (to === 'progress' || to === 'review' || to === 'done') {
+    const b = blockers(t);
+    if (b.length) throw new ToolError(`${t.id} is blocked by ${b.map(x => x.id).join(', ')}. Finish ${b.length > 1 ? 'those' : 'that'} first.`);
+  }
+  if (to === 'done' && !maySignOff(me, t)) throw new ToolError(`${t.id} needs sign-off from the project lead. Move it to review instead.`);
   if (to === 'done') {
     const open = tasks().filter(x => x.parent === t.id && !closed(x.s));
     if (open.length) throw new ToolError(`Finish ${open.length} open sub-task(s) first: ${open.map(x => x.id).join(', ')}`);
@@ -136,7 +150,67 @@ function move(me, t, to) {
   else t.log.push(lg(`Moved to ${ST[to]}`));
   if (to === 'review' && t.by !== me.id && t.by !== t.a) notify(me, t.by, { kind: 'review', title: `${me.name.split(' ')[0]} moved ${t.id} to review`, body: t.title, task: t.id });
   if (to !== 'done') delete t.doneAt;
+  const waiting = to === 'done' ? tasks().filter(x => x.id !== t.id && !closed(x.s) && blockers(x).some(b => b.id === t.id)) : [];
   t.s = to;
+  // tell the people whose tasks were waiting on this one
+  for (const x of waiting) if (!blockers(x, t).length) notify(me, x.a, { kind: 'unblock', title: `${x.id} is ready to start`, body: `${t.id} “${t.title}” is done, so “${x.title}” is no longer blocked.`, task: x.id });
+}
+
+// open tasks that must be finished before t can move on ("blocked by" on t, or "blocks t" on the other task).
+// assumeDone: a task to treat as finished (used right before it is saved as done)
+function blockers(t, assumeDone) {
+  const ids = new Set((t.rel || []).filter(r => r.k === 'blocked').map(r => r.id));
+  for (const x of tasks()) if ((x.rel || []).some(r => r.k === 'blocks' && r.id === t.id)) ids.add(x.id);
+  return [...ids].map(getTask).filter(x => x && x.id !== t.id && !closed(x.s) && !(assumeDone && x.id === assumeDone.id));
+}
+
+// ---------- repeating tasks ----------
+// a task with rep = { every: 'day' | 'week' | 'month', wd, dom, last } gets a fresh copy on each day it repeats.
+// only the server makes the copies (so there are never duplicates), shortly after midnight in the company's time zone.
+const DN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function dayIn(tz) {
+  let k;
+  try { k = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date()); } catch (e) { k = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date()); }
+  return { key: k, d: new Date(k + 'T12:00:00Z') };
+}
+function workingDay(d, key) {
+  const days = C.item('ws/days'), list = Array.isArray(days) && days.length ? days : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  const hol = C.item('cfg/hol') || [];
+  return list.includes(DN[d.getUTCDay()]) && !(Array.isArray(hol) && hol.some(h => h && h.d === key));
+}
+function repeatsOn(rep, d, key) {
+  if (rep.every === 'day') return workingDay(d, key);
+  if (rep.every === 'week') return d.getUTCDay() === rep.wd;
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  return d.getUTCDate() === Math.min(rep.dom, last);
+}
+const REPN = { day: 'every working day', week: 'every week', month: 'every month' };
+function spawnRecurring() {
+  let made = 0;
+  const { key, d } = dayIn(C.item('ws/tz') || TZ);
+  for (const root of tasks()) {
+    const rep = root.rep;
+    if (!rep || root.parent || root.s === 'canceled' || (rep.last && rep.last >= key) || !repeatsOn(rep, d, key)) continue;
+    if (!C.item('proj/' + root.p)) continue;
+    const by = C.U(root.by) || C.users().find(u => u.role === 'Owner' && u.status === 'Active') || { id: root.by, name: 'Dude' };
+    const asg = C.U(root.a) && C.U(root.a).status === 'Active' ? root.a : by.id;
+    const n = (+C.item('seq/' + root.p) || 0) + 1;
+    let id = `${root.p}-${n}`, k = n;
+    while (C.item('tasks/' + id)) id = `${root.p}-${++k}`;
+    C.put('seq/' + root.p, k);
+    const due = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    const t = {
+      id, title: root.title, p: root.p, s: 'todo', a: asg, by: root.by, pri: root.pri, due, est: root.est, spent: 0, since: null, parent: null,
+      labels: (root.labels || []).slice(), desc: root.desc || '', check: (root.check || []).map(c => ({ t: c.t, d: false })), files: [], cmts: [], rel: [],
+      log: [lg(`Created automatically from ${root.id}, which repeats ${REPN[rep.every]}`)], from: root.id, at: Date.now(),
+    };
+    C.put('tasks/' + id, t);
+    C.put('tasks/' + root.id, Object.assign({}, root, { rep: Object.assign({}, rep, { last: key }) }));
+    notify(by, asg, { kind: 'assign', title: `New repeating task ${id}`, body: `${t.title} · due ${due}`, task: id });
+    made++;
+  }
+  if (made) C.save();
+  return made;
 }
 
 function update(me, a) {
@@ -196,4 +270,4 @@ function attendance(me) {
   return { date: k, shift_starts: R.start, people: out, working: out.filter(x => x.status === 'Working').length, not_in: out.filter(x => x.status === 'Not checked in').length };
 }
 
-module.exports = { ToolError, list, create, update, getTask, view, projectList, people, attendance, findProject, findUser, ST, PRI, closed };
+module.exports = { spawnRecurring, blockers, ToolError, list, create, update, getTask, view, projectList, people, attendance, findProject, findUser, ST, PRI, closed , maySignOff};

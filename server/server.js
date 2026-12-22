@@ -6,6 +6,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const TASKS = require('./tasks');
 const C = require('./core');
 const P = require('./pages');
 const mail = require('./mail');
@@ -81,7 +82,7 @@ function joinInvite(choice, email, o) {
   if (!C.enter(wid)) return null;
   const inv = item('invites/' + iid);
   if (!inv || inv.email !== email) return null;
-  const u = makeUser({ name: clean(o.name, 60) || inv.name, email, role: inv.role, team: inv.team, title: inv.title, google: o.google, ob: true });
+  const u = makeUser({ name: clean(o.name, 60) || inv.name, email, role: inv.role, team: inv.team, title: inv.title, google: o.google, ob: true, reports: inv.reports });
   if (o.pw) C.D().creds[u.id] = o.pw;
   put('invites/' + iid, null, true);
   C.dropTokens(t => t.invite === iid);
@@ -105,7 +106,7 @@ async function createInvite(req, me, b) {
   if (me.role === 'Lead') role = 'Member';
   const id = 'i' + rnd(6);
   const inv = { id, name: clean(b.name, 60) || email.split('@')[0], email, title: clean(b.title, 60), team: clean(b.team, 30) || (me.role === 'Lead' ? me.team : 'General'), role, c: C.COLORS[users().length % C.COLORS.length], sent: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), by: me.id };
-  if (me.role === 'Lead') inv.team = me.team;
+  if (me.role === 'Lead') { inv.team = me.team; inv.reports = me.id; } // people a team lead invites report to them
   put('invites/' + id, inv);
   if (b.joinreq) put('joinreq/' + clean(b.joinreq, 40), null, true);
   const t = C.makeToken('invite', { invite: id }, 14);
@@ -119,11 +120,14 @@ async function createInvite(req, me, b) {
 
 // ---------- simple rate limit ----------
 const hits = new Map();
-function limited(req, key, max = 10, win = 15 * 6e4) {
+function clientIp(req) {
   // the last X-Forwarded-For entry is the one the reverse proxy added itself; earlier entries can be typed in by anyone
   const sock = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
   const viaProxy = /^(127\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|::1$|f[cd])/.test(sock); // only trust the header from a proxy on our own network
-  const ip = (viaProxy && (req.headers['x-forwarded-for'] || '').split(',').pop().trim()) || sock;
+  return (viaProxy && (req.headers['x-forwarded-for'] || '').split(',').pop().trim()) || sock;
+}
+function limited(req, key, max = 10, win = 15 * 6e4) {
+  const ip = clientIp(req);
   const k = key + '|' + ip, n = Date.now();
   const arr = (hits.get(k) || []).filter(x => x > n - win);
   arr.push(n); hits.set(k, arr);
@@ -194,7 +198,9 @@ function visibleItem(me, k, v) {
   if (/^(proj|pm|seq)\//.test(k)) return C.canSeeProj(me, k.slice(k.indexOf('/') + 1));
   if (k.startsWith('att/')) return C.canSeeUser(me, k.split('|')[1]);
   if (k.startsWith('notifs/')) return !!v && v.to === me.id;
+  if (k.startsWith('req/')) return !!v && (v.by === me.id || mayDecide(me, v));
   if (k.startsWith('invites/') || k.startsWith('joinreq/')) return me.role !== 'Member';
+  if (k.startsWith('ann/')) return !!v && annFor(me, v);
   return true;
 }
 
@@ -214,7 +220,7 @@ function mayWrite(u, k, v, del) {
   }
   if (k.startsWith('invites/') || k.startsWith('joinreq/')) return del && r !== 'Member';
   // who-sees-whom rules are owner-only: a team lead could otherwise give themselves more access
-  if (OWNER_ONLY.some(p => k.startsWith(p))) return r === 'Owner' || (r === 'Lead' && (k === 'ws/wa' || k === 'cfg/dotm' || k === 'cfg/past' || k === 'depts/' + u.team));
+  if (OWNER_ONLY.some(p => k.startsWith(p))) return r === 'Owner' || (r === 'Lead' && (k === 'ws/wa' || k === 'cfg/dotm' || k === 'cfg/past' || (k === 'depts/' + u.team && !del && v && (item(k) || {}).lead === v.lead))); // a team lead can't hand their department to someone else
   if (k.startsWith('att/')) {
     const uid = k.split('|')[1], who = item('users/' + uid);
     if (del || !who) return false;
@@ -232,6 +238,35 @@ function mayWrite(u, k, v, del) {
     return true;
   }
   if (k.startsWith('tasks/')) return taskWriteOk(u, k, v, del);
+  if (k.startsWith('tpl/')) return u.role !== 'Member';
+  if (k.startsWith('ann/')) {
+    const cur = item(k);
+    if (del) return !!cur && (cur.by === u.id || r === 'Owner');
+    if (!v || typeof v !== 'object') return false;
+    if (!cur) {
+      if (r === 'Member') { WHY = 'Only team leads and owners can post announcements.'; return false; }
+      if (r === 'Lead' && v.to !== u.team) { WHY = 'Team leads post to their own department.'; return false; }
+      return 'ann-new';
+    }
+    if (!annFor(u, cur)) return false;
+    if (cur.by === u.id || r === 'Owner') return 'ann-edit';
+    return 'ann-read'; // everyone else can only mark it as read
+  }
+  if (k.startsWith('squads/') && r === 'Member') { // members join or leave teams; only team leads and owners make or remove them
+    const cur = item(k);
+    if (del || !cur || !v || typeof v !== 'object') { WHY = 'Only team leads and owners can create or remove teams.'; return false; }
+    const was = new Set(cur.members || []), now = new Set(v.members || []);
+    const changed = [...was, ...now].filter(id => was.has(id) !== now.has(id));
+    return same({ ...cur, members: 0 }, { ...v, members: 0 }) && changed.every(id => id === u.id);
+  }
+  if (k.startsWith('req/')) {
+    const cur = item(k);
+    if (del || !v || typeof v !== 'object') return false; // requests are kept as a record, never deleted
+    if (!cur) return 'req-new';
+    if (cur.status === 'pending' && cur.by === u.id && v.status === 'canceled') return 'req-cancel';
+    if (mayDecide(u, cur) && ((cur.status === 'pending' && ['approved', 'declined'].includes(v.status)) || (cur.status === 'approved' && v.status === 'canceled' && cur.kind !== 'fix'))) return 'req-decide';
+    return false;
+  }
   if (k.startsWith('notifs/')) {
     const cur = item(k);
     if (cur) return cur.to === u.id || cur.from === u.id ? (del ? true : 'notif-edit') : false; // mark as read
@@ -255,19 +290,28 @@ function taskWriteOk(u, k, v, del) {
   if (!C.canSeeTask(u, cur)) return false;
   if (r !== 'Owner' && !same(cur.by, v.by)) return false; // nobody rewrites who created a task
   // members move tasks along and comment; title, assignee, due date and project stay with whoever created it
-  if (r === 'Member' && cur.by !== u.id) for (const f of ['title', 'a', 'due', 'p', 'parent', 'est']) if (!same(cur[f], v[f])) return false;
+  if (r === 'Member' && cur.by !== u.id) for (const f of ['title', 'a', 'due', 'p', 'parent', 'est', 'start', 'rep', 'ms']) if (!same(cur[f], v[f])) return false;
+  // projects that need sign-off: only the project lead, an owner, or whoever handed the task out can mark it done
+  if (v.s === 'done' && cur.s !== 'done' && !TASKS.maySignOff(u, cur)) { WHY = `${cur.id} needs sign-off from the project lead. It’s waiting in review.`; return false; }
   return true;
 }
 // attendance a person saves for themselves: new check-in, check-out and break times are stamped with the server's
 // clock (so nobody can type in their own times), finished breaks can't be changed, past days are closed.
 // returns the record to save, or null to refuse it
-function attSelf(cur, v, k) {
+function attSelf(cur, v, k, u) {
   const now = Date.now(), D = { $d: now };
   let tz = item('ws/tz') || 'Asia/Kolkata', today;
   try { today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now); } catch (e) { today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now); }
   if (k.slice(4, 14) !== today) return null; // only today, in the workspace's time zone
   cur = cur || {}; v = Object.assign({}, v);
-  if (!same(cur.leave || null, v.leave || null)) return null; // leave is approved by a lead or owner
+  for (const f of ['leave', 'halfLeave', 'fixed']) if (!same(cur[f] || null, v[f] || null)) return null; // leave and fixes are approved by a lead or owner
+  if (!cur.in && v.in) { // a new check-in: note where it came from, and hold it to the office rule if there is one
+    const W = (item('cfg/R') || {}).where || {}, loc = v.inLoc && typeof v.inLoc === 'object' ? { lat: +v.inLoc.lat, lng: +v.inLoc.lng, acc: Math.round(+v.inLoc.acc || 0) } : null;
+    v.inLoc = loc && isFinite(loc.lat) && isFinite(loc.lng) && Math.abs(loc.lat) <= 90 && Math.abs(loc.lng) <= 180 ? loc : null;
+    v.inIp = REQ_IP || '';
+    const why = placeRefusal(W, v.inLoc, v.inIp);
+    if (why) return why;
+  } else { v.inLoc = cur.inLoc || null; v.inIp = cur.inIp || ''; }
   v.in = cur.in || (v.in ? D : v.in);
   v.out = cur.out || (v.out ? D : v.out);
   const ob = cur.breaks || [], nb = Array.isArray(v.breaks) ? v.breaks.slice() : [];
@@ -278,7 +322,46 @@ function attSelf(cur, v, k) {
     nb[nb.length - 1] = Object.assign({}, cur.onBreak, { end: D });
   }
   v.breaks = nb;
+  if (cur.onBreak && !v.onBreak && nb.length === ob.length) v.onBreak = cur.onBreak; // a running break ends only by being finished
+  if (cur.autoOut) v.autoOut = true; else delete v.autoOut; // only the server marks an automatic check-out
   if (v.onBreak) v.onBreak = cur.onBreak && nb.length === ob.length ? cur.onBreak : Object.assign({}, v.onBreak, { start: D });
+  return v;
+}
+// distance in metres between two points on Earth
+function metres(a, b) {
+  const r = x => x * Math.PI / 180, R = 6371e3, dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+// "only at the office": on the office internet connection, or near the office going by the device's location
+function placeRefusal(W, loc, ip) {
+  if (W.mode !== 'office') return '';
+  const ips = Array.isArray(W.ips) ? W.ips : [];
+  if (ip && ips.includes(ip)) return '';
+  if (W.lat != null && W.lng != null && loc) {
+    const d = metres(loc, { lat: +W.lat, lng: +W.lng }), slack = Math.min(loc.acc || 0, 150);
+    if (d <= (+W.radius || 200) + slack) return '';
+    return `You’re about ${d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} from the office. Check in when you’re there, or ask your team lead.`;
+  }
+  return W.lat != null ? 'Dude needs your location to check you in. Allow location for this site and try again.' : 'Check-in only works on the office internet connection.';
+}
+// every task keeps the same shape, whoever saved it (app, AI assistant or an older app version)
+const REP = ['day', 'week', 'month'];
+function normTask(v, before) {
+  v = Object.assign({}, v);
+  for (const f of ['labels', 'check', 'files', 'cmts', 'rel', 'log']) if (!Array.isArray(v[f])) v[f] = (before && Array.isArray(before[f])) ? before[f] : [];
+  v.rel = v.rel.filter(r => r && ['blocks', 'blocked', 'related'].includes(r.k) && typeof r.id === 'string' && r.id !== v.id).slice(0, 50);
+  if (typeof v.title !== 'string') v.title = before ? before.title : 'Untitled';
+  if (typeof v.desc !== 'string') v.desc = '';
+  if (!(+v.est > 0)) v.est = (before && before.est) || 1;
+  if (!(+v.spent >= 0)) v.spent = 0;
+  if (v.rep) {
+    const r = v.rep;
+    if (!r || !REP.includes(r.every) || v.parent) delete v.rep;
+    else v.rep = { every: r.every, wd: Math.min(6, Math.max(0, +r.wd || 0)), dom: Math.min(31, Math.max(1, +r.dom || 1)), last: /^\d{4}-\d{2}-\d{2}$/.test(r.last) ? r.last : '' };
+  }
+  if (v.start != null && !/^[A-Z][a-z]{2} \d{1,2}$/.test(v.start)) delete v.start;
+  if (!v.at) { if (before && before.at) v.at = before.at; else if (!before) v.at = Date.now(); }
   return v;
 }
 const notifHits = new Map();
@@ -293,51 +376,291 @@ function capBreaks(a, now = Date.now()) {
   let used = 0, changed = false;
   const breaks = (Array.isArray(a.breaks) ? a.breaks : []).map(b => {
     const st = t(b.start), en = t(b.end);
-    if (!(st > 0) || !(en >= st)) return b;
+    if (!(st > 0) || !(en >= st) || b.auto) return b; // automatic "away" breaks don't count towards the allowance
     const left = Math.max(0, max - used);
     if (en - st > left) { changed = true; used = max; return Object.assign({}, b, { end: d(st + left), capped: true }); }
     used += en - st; return b;
   });
   let onBreak = a.onBreak, paused = a.paused;
-  if (onBreak && t(onBreak.start) > 0) {
+  if (onBreak && !onBreak.auto && t(onBreak.start) > 0) {
     const st = t(onBreak.start), left = Math.max(0, max - used);
     if (now - st >= left) { changed = true; breaks.push(Object.assign({}, onBreak, { end: d(st + left), capped: true })); onBreak = null; paused = []; }
   }
   return changed ? Object.assign({}, a, { breaks, onBreak, paused }) : null;
 }
+// ---------- automatic attendance: check-out after a full shift, and a break when the person's device goes away ----------
+// "seen" is the last time each person's app talked to the server. An open Dude tab syncs every few seconds (about once a
+// minute when the tab is in the background), so a long silence means the tab was closed, or the computer slept or its lid
+// was shut. Kept in memory: after a restart everyone counts as seen at the restart, so nobody is put on a break by a deploy.
+const SEEN = new Map(), BOOT = Date.now();
+const seen = uid => Math.max(SEEN.get(C.wsId() + '|' + uid) || 0, BOOT);
+const markSeen = uid => SEEN.set(C.wsId() + '|' + uid, Date.now());
+const ms = x => (x && typeof x === 'object' && '$d' in x) ? +x.$d : (x ? +new Date(x) : 0);
+// settings (Settings → Work hours): autoOut = hours of work after which people are checked out (default: the shift
+// length; 0 turns it off); awayMin = minutes without the app before an automatic break (default 5; 0 turns it off)
+function shiftOf(uid) {
+  const u = uid && item('users/' + uid), list = item('cfg/shifts');
+  return (u && u.shift && Array.isArray(list) && list.find(x => x && x.id === u.shift)) || null;
+}
+function autoRules(uid) {
+  const r = item('cfg/R') || {}, sh = shiftOf(uid);
+  const hm = s => { const m = /^(\d{1,2}):(\d{2})$/.exec(s || ''); return m ? +m[1] * 60 + +m[2] : null; };
+  let st = hm(r.start || '09:30'), en = hm(r.end || '18:30');
+  if (sh) { st = hm(sh.start); en = hm(sh.end); if (st != null && en != null && en <= st) en += 1440; } // a night shift ends the next morning
+  const shiftH = st != null && en != null && en > st ? (en - st) / 60 : 9;
+  const outH = sh ? (r.autoOut === 0 ? 0 : shiftH) : r.autoOut == null ? shiftH : Math.max(0, +r.autoOut || 0); // people on their own shift go by its length
+  const away = r.awayMin == null ? 5 : Math.max(0, +r.awayMin || 0);
+  return { outMs: outH * 36e5, awayMs: away * 6e4, outH };
+}
+function worked(a, at) {
+  const br = (Array.isArray(a.breaks) ? a.breaks : []).reduce((s, b) => s + Math.max(0, Math.min(ms(b.end), at) - ms(b.start)), 0);
+  const ob = a.onBreak ? Math.max(0, at - ms(a.onBreak.start)) : 0;
+  return Math.max(0, at - ms(a.in) - br - ob);
+}
+// stop or pause the person's running task timers at a given moment; returns the ids that were running
+function stopTimers(uid, at, why) {
+  const ids = [];
+  for (const k of C.keysOf('tasks/')) {
+    const t = item(k);
+    if (!t || t.a !== uid || !t.since || t.since > at) continue; // a timer started after that moment belongs to a later day
+    const v = Object.assign({}, t, { spent: (t.spent || 0) + Math.max(0, at - t.since), since: null, log: (t.log || []).concat([{ t: stampAt(at), x: why }]) });
+    put(k, v); ids.push(t.id);
+  }
+  return ids;
+}
+function stampAt(at) {
+  const tz = item('ws/tz') || 'Asia/Kolkata', d = new Date(at);
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: tz, month: 'short', day: 'numeric' }).format(d) + ', ' + new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' }).format(d);
+  } catch (e) { return d.toISOString().slice(0, 16).replace('T', ' '); }
+}
+const clockAt = at => stampAt(at).split(', ').pop();
+function tellUser(uid, title, body) {
+  const id = 'n' + C.rnd(5);
+  put('notifs/' + id, { id, to: uid, at: Date.now(), read: false, kind: 'att', title, body });
+}
+function sweepAttendance(now = Date.now()) {
+  let tz = item('ws/tz') || 'Asia/Kolkata', today;
+  try { today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now); } catch (e) { today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now); }
+  let n = 0;
+  for (const k of C.keysOf('att/')) {
+    const a = item(k);
+    if (!a || !ms(a.in) || a.out || a.leave) continue;
+    const half = a.halfLeave ? 0.5 : 1; // a half-day leave halves the day
+    const day = k.slice(4, 14), uid = k.slice(15), u = item('users/' + uid);
+    if (!u) continue;
+    const R = autoRules(uid);
+    let v = null;
+    // 1. the person's device has been silent: count their day as ending when it went silent
+    const last = seen(uid), away = R.awayMs && !a.onBreak && now - last >= R.awayMs, upTo = away ? last : now;
+    // 2. full shift reached (by the time they went silent, or by now): check them out at the exact moment it was reached
+    const lim = R.outMs ? R.outMs * half + otHours(uid, day) * 36e5 : 0; // plus any overtime approved for that day
+    if (lim && !a.onBreak && worked(a, upTo) >= lim) {
+      const at = Math.max(ms(a.in), upTo - (worked(a, upTo) - lim));
+      stopTimers(uid, at, `Timer stopped: checked out automatically after ${+(lim / 36e5).toFixed(2)}h of work`);
+      v = Object.assign({}, a, { out: { $d: at }, autoOut: true, onBreak: null, paused: [] });
+      if (day === today) tellUser(uid, 'You were checked out automatically', `You completed ${+(lim / 36e5).toFixed(2)}h of work${otHours(uid, day) ? ' (including approved overtime)' : ''}, so Dude checked you out at ${clockAt(at)}. Your running task timers were stopped.`);
+    } else if (away && day === today) {
+      // 3. otherwise put them on a break from the moment the device went away; they resume it themselves
+      const paused = stopTimers(uid, last, 'Timer paused: the device went to sleep or Dude was closed');
+      v = Object.assign({}, a, { onBreak: { type: 'away', start: { $d: last }, auto: true }, paused });
+      tellUser(uid, 'You were put on a break', `Dude didn’t hear from your device after ${clockAt(last)} (tab closed, or the computer slept or was shut), so you were put on a break. Click “Resume work” when you’re back.`);
+    } else if (day < today && a.onBreak) {
+      // 4. a past day still on a break (they never came back): the day ended when the break started
+      const at = ms(a.onBreak.start) || ms(a.in);
+      v = Object.assign({}, a, { out: { $d: at }, autoOut: true, onBreak: null, paused: [] });
+    } else if (day < today && !a.onBreak) {
+      // 5. a past day left open: close it when the device went silent, and never later than a full shift
+      const br = (Array.isArray(a.breaks) ? a.breaks : []).reduce((s, b) => s + Math.max(0, ms(b.end) - ms(b.start)), 0);
+      const at = Math.max(ms(a.in), Math.min(upTo, ms(a.in) + (R.outMs || 9 * 36e5) * half + otHours(uid, day) * 36e5 + br));
+      stopTimers(uid, at, 'Timer stopped: the day was closed automatically');
+      v = Object.assign({}, a, { out: { $d: at }, autoOut: true, paused: [] });
+    }
+    if (v) { put(k, v); n++; }
+  }
+  return n;
+}
+
+// ---------- overtime and leave requests ----------
+// a person asks; their manager decides: the nearest team lead (or owner) above them in the reporting line. Owners can
+// decide any request, so nothing gets stuck while a team lead is away. Owners don't ask anyone.
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+function todayKey(now = Date.now()) {
+  const tz = item('ws/tz') || 'Asia/Kolkata';
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now); } catch (e) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now); }
+}
+const addDays = (key, n) => { const d = new Date(key + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+function approverOf(u) {
+  for (const id of C.chainUp(u)) { const b = item('users/' + id); if (b && b.status === 'Active' && b.role !== 'Member') return b; }
+  return null;
+}
+const mayDecide = (u, req) => {
+  const who = item('users/' + req.by);
+  return !!who && u.id !== who.id && (u.role === 'Owner' || (u.role === 'Lead' && C.isUnder(u.id, who)));
+};
+const daysOf = r => { const out = []; for (let d = r.from; d <= r.to && out.length < 62; d = addDays(d, 1)) out.push(d); return out; };
+function workingDayKey(key) {
+  const days = item('ws/days'), hol = item('cfg/hol') || [], list = Array.isArray(days) && days.length ? days : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  if (!list.includes(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(key + 'T12:00:00Z').getUTCDay()])) return false;
+  return !(Array.isArray(hol) && hol.some(h => h && h.d === key));
+}
+const LEAVE_DEF = [{ k: 'casual', n: 'Casual leave', days: 12 }, { k: 'sick', n: 'Sick leave', days: 6 }, { k: 'unpaid', n: 'Unpaid leave', days: 0 }];
+const leaveTypes = () => { const c = item('cfg/leave'); return c && Array.isArray(c.types) && c.types.length ? c.types : LEAVE_DEF; };
+// working days a leave request takes (a half day counts as 0.5)
+const leaveDays = r => r.half ? 0.5 : daysOf(r).filter(workingDayKey).length;
+// days of one leave type a person has used or asked for in a year
+const leaveUsed = (uid, type, year, skip) => reqsOf(uid, x => x.kind === 'leave' && x.id !== skip && (x.type || leaveTypes()[0].k) === type && (x.status === 'approved' || x.status === 'pending') && String(x.from).slice(0, 4) === year).reduce((s, x) => s + (x.days != null ? x.days : leaveDays(x)), 0);
+// a moment in the workspace's time zone, from a day and a clock time
+function tzMoment(day, hm) {
+  const tz = item('ws/tz') || 'Asia/Kolkata', [y, mo, d] = day.split('-').map(Number), [h, mi] = hm.split(':').map(Number);
+  const guess = Date.UTC(y, mo - 1, d, h, mi);
+  const off = x => { const p = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(x).reduce((o, q) => (o[q.type] = q.value, o), {}); return Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute) - x; };
+  return guess - off(guess - off(guess));
+}
+const reqsOf = (uid, pred) => C.keysOf('req/').map(k => item(k)).filter(r => r && r.by === uid && (!pred || pred(r)));
+// approved overtime hours for one person on one day
+const otHours = (uid, day) => reqsOf(uid, r => r.kind === 'ot' && r.status === 'approved' && r.day === day).reduce((s, r) => s + (+r.hours || 0), 0);
+// checks a new request and fills in what the server decides; returns the request to save or a reason it was refused
+function newRequest(u, v) {
+  if (!v || typeof v !== 'object') return 'bad';
+  if (u.role === 'Owner') return 'Owners don’t need to ask anyone.';
+  const boss = approverOf(u);
+  if (!boss) return 'There’s nobody to approve this yet. Ask the owner to set up your department.';
+  const today = todayKey(), reason = C.clean(v.reason, 500);
+  const r = { id: v.id, kind: v.kind, by: u.id, boss: boss.id, status: 'pending', at: Date.now(), reason };
+  const open = x => x.status === 'pending' || x.status === 'approved';
+  if (v.kind === 'ot') {
+    if (!DAY.test(v.day) || v.day < today || v.day > addDays(today, 60)) return 'Pick today or a day in the next two months.';
+    const h = Math.round((+v.hours || 0) * 2) / 2;
+    if (!(h >= 0.5 && h <= 8)) return 'Overtime can be from 30 minutes to 8 hours.';
+    if (reqsOf(u.id, x => x.kind === 'ot' && x.day === v.day && open(x)).length) return 'You already asked for overtime on that day.';
+    Object.assign(r, { day: v.day, hours: h });
+  } else if (v.kind === 'leave') {
+    if (!DAY.test(v.from) || !DAY.test(v.to) || v.to < v.from) return 'Pick the first and last day of your leave.';
+    if (v.from < addDays(today, -30) || v.to > addDays(today, 365)) return 'Leave can start up to 30 days back and up to a year ahead.';
+    if (daysOf({ from: v.from, to: v.to }).length > 60) return 'Leave can be up to 60 days at a time.';
+    if (!daysOf({ from: v.from, to: v.to }).some(workingDayKey)) return 'Those days are already holidays or days off.';
+    if (reqsOf(u.id, x => x.kind === 'leave' && open(x) && !(x.to < v.from || x.from > v.to)).length) return 'You already asked for leave on some of those days.';
+    const T = leaveTypes(), type = T.find(t => t.k === v.type) || T[0], half = !!v.half && v.from === v.to;
+    Object.assign(r, { from: v.from, to: v.to, type: type.k, half });
+    r.days = leaveDays(r);
+    if (+type.days > 0) {
+      const left = +type.days - leaveUsed(u.id, type.k, v.from.slice(0, 4));
+      if (r.days > left) return left > 0 ? `You have ${left} day${left === 1 ? '' : 's'} of ${type.n.toLowerCase()} left in ${v.from.slice(0, 4)}. Ask for fewer days or pick another type.` : `You’ve used all your ${type.n.toLowerCase()} for ${v.from.slice(0, 4)}. Pick another type.`;
+    }
+  } else if (v.kind === 'fix') {
+    const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!DAY.test(v.day) || v.day > today || v.day < addDays(today, -31)) return 'Pick a day in the last month.';
+    if (!HM.test(v.in) || (v.out && !HM.test(v.out))) return 'Enter the times as hours and minutes.';
+    if (v.out && v.out <= v.in) return 'The check-out time has to be after the check-in time.';
+    if (!C.clean(v.reason, 500)) return 'Say what went wrong, so your team lead can check it.';
+    if (reqsOf(u.id, x => x.kind === 'fix' && x.day === v.day && x.status === 'pending').length) return 'You already asked to fix that day.';
+    Object.assign(r, { day: v.day, in: v.in, out: v.out || '' });
+  } else return 'bad';
+  return r;
+}
+function notifyReq(to, title, body) {
+  const id = 'n' + C.rnd(5);
+  put('notifs/' + id, { id, to, at: Date.now(), read: false, kind: 'req', title, body, link: '#requests' });
+}
+const fmtDay = key => new Date(key + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const reqWhat = r => r.kind === 'ot' ? `${r.hours}h of overtime on ${fmtDay(r.day)}` : r.kind === 'fix' ? `an attendance fix on ${fmtDay(r.day)} (in ${r.in}${r.out ? ', out ' + r.out : ''})` : `${r.half ? 'a half day of ' : ''}${((leaveTypes().find(t => t.k === r.type) || {}).n || 'leave').toLowerCase()} ${r.from === r.to ? 'on ' + fmtDay(r.from) : `from ${fmtDay(r.from)} to ${fmtDay(r.to)}`}`;
+// what an approval does to attendance
+function applyApproval(r, undo) {
+  if (r.kind === 'leave') {
+    for (const d of daysOf(r)) {
+      if (!workingDayKey(d)) continue;
+      const k = `att/${d}|${r.by}`, a = item(k) || null;
+      const f = r.half ? 'halfLeave' : 'leave';
+      if (!undo) { if (a && a.in && !r.half) continue; put(k, Object.assign({ breaks: [], onBreak: null, paused: [] }, a || {}, { [f]: { req: r.id, type: r.type } })); }
+      else if (a && a[f] && a[f].req === r.id) { const v = Object.assign({}, a); delete v[f]; put(k, v); }
+    }
+  } else if (r.kind === 'fix' && !undo) {
+    // the team lead agreed the times: they replace that day's check-in and check-out
+    const k = `att/${r.day}|${r.by}`, a = item(k) || { breaks: [], onBreak: null, paused: [] };
+    const tin = tzMoment(r.day, r.in), tout = r.out ? tzMoment(r.day, r.out) : null, past = r.day < todayKey();
+    const v = Object.assign({}, a, { in: { $d: tin }, fixed: { req: r.id } });
+    if (tout) { v.out = { $d: tout }; v.onBreak = null; v.paused = []; } else if (past && !a.out) v.out = { $d: tin + autoRules(r.by).outMs };
+    delete v.autoOut; delete v.leave;
+    v.breaks = (a.breaks || []).filter(b => ms(b.start) >= tin && (!tout || ms(b.end || b.start) <= tout));
+    put(k, v);
+  } else if (r.kind === 'ot' && !undo && r.day === todayKey()) {
+    // approved after the person was already checked out automatically today: open the day again. The time between the
+    // check-out and now stays unpaid (a break), and the normal rules check them out again at the new end.
+    const k = `att/${r.day}|${r.by}`, a = item(k);
+    if (a && a.autoOut && a.out) {
+      const out = ms(a.out), now = Date.now();
+      const v = Object.assign({}, a, { out: null, autoOut: false, breaks: (a.breaks || []).concat(now - out > 6e4 ? [{ type: 'away', start: { $d: out }, end: { $d: now }, auto: true }] : []) });
+      delete v.autoOut; put(k, v);
+    }
+  }
+}
+
 function sweepBreaks() {
   for (const w of C.WS.values()) {
     if (!C.enter(w.id)) continue;
     let n = 0;
     for (const k of C.keysOf('att/')) { const a = item(k); if (a && a.onBreak) { const v = capBreaks(a); if (v) { put(k, v); n++; } } }
+    try { n += sweepAttendance(); } catch (e) { console.error('attendance check failed:', e.message); }
     if (n) save();
   }
 }
-setInterval(() => { try { C.run(sweepBreaks); } catch (e) { console.error('break check failed:', e.message); } }, 30e3).unref();
+setInterval(() => { try { C.run(sweepBreaks); } catch (e) { console.error('break check failed:', e.message); } }, +process.env.DUDE_SWEEP_MS || 30e3).unref();
+// repeating tasks: check every 10 minutes, company by company
+function runRecurring() { for (const w of C.WS.values()) { try { C.run(() => { if (C.enter(w.id)) TASKS.spawnRecurring(); }); } catch (e) { console.error('repeating tasks failed for', w.id, e.message); } } }
+setInterval(runRecurring, 6e5).unref(); setTimeout(runRecurring, 5e3).unref();
 
+let WHY = ''; // why the last change was refused, in words for the person
+let REQ_IP = ''; // the address the current request came from
 function applyChange(u, c) {
+  WHY = '';
   const k = String(c.k || '');
-  if (!/^[a-z]+\/[\w.|:@-]{1,120}$/.test(k)) return false;
+  // department names are typed by people ("Sales Department", "R&D"), so they may hold spaces and punctuation
+  if (!/^[a-z]+\/[\w.|:@-]{1,120}$/.test(k) && !/^depts\/[^\x00-\x1f<>"\/\\]{1,40}$/.test(k)) return false;
   if (!c.del && (c.v === undefined || JSON.stringify(c.v).length > 400000)) return false;
   const ok = mayWrite(u, k, c.v, !!c.del);
   if (!ok) return false;
   let v = c.del ? c.v : C.scrub(c.v);
   // an item's own id must match its key, so ids are always plain letters and numbers
-  if (v && typeof v === 'object' && !Array.isArray(v) && 'id' in v && /^(tasks|users|squads|invites|joinreq|notifs|acts|plan)\//.test(k)) v.id = k.slice(k.indexOf('/') + 1);
+  if (v && typeof v === 'object' && !Array.isArray(v) && 'id' in v && /^(tasks|users|squads|invites|joinreq|notifs|acts|plan|req|tpl|ann)\//.test(k)) v.id = k.slice(k.indexOf('/') + 1);
   const before = item(k);
-  if (ok === 'att-self') { v = attSelf(before, v, k); if (!v) return false; }
+  if (k.startsWith('tasks/') && v && typeof v === 'object' && !c.del) v = normTask(v, before);
+  if (ok === 'att-self') { v = attSelf(before, v, k, u); if (typeof v === 'string') { WHY = v; return false; } if (!v) return false; }
   if (ok === 'notif-new') v = Object.assign({}, v, { from: u.id, read: false });
+  if (ok === 'req-new') { v = newRequest(u, v); if (typeof v === 'string') { WHY = v === 'bad' ? '' : v; return false; } notifyReq(v.boss, `${u.name.split(' ')[0]} asked for ${{ ot: 'overtime', leave: 'leave', fix: 'an attendance fix' }[v.kind]}`, `${reqWhat(v)}${v.reason ? ' · ' + v.reason : ''}. Approve or decline it in Requests.`); }
+  if (ok === 'req-cancel') v = Object.assign({}, before, { status: 'canceled', doneAt: Date.now() });
+  if (ok === 'req-decide') {
+    v = Object.assign({}, before, { status: v.status, doneBy: u.id, doneAt: Date.now(), note: C.clean(v.note, 300) });
+    applyApproval(v, v.status !== 'approved');
+    const word = { approved: 'approved', declined: 'declined', canceled: 'canceled' }[v.status];
+    notifyReq(v.by, `Your ${{ ot: 'overtime', leave: 'leave', fix: 'attendance fix' }[v.kind]} was ${word}`, `${u.name} ${word} your request for ${reqWhat(v)}.${v.note ? ' “' + v.note + '”' : ''}`);
+  }
   if (ok === 'notif-edit') v = Object.assign({}, before, { read: !!v.read }); // only the read mark changes
+  if (ok === 'ann-new' || ok === 'ann-edit') {
+    const title = C.clean(v.title, 120), body = C.clean(v.body, 2000), to = v.to === 'all' || teamNames().includes(v.to) ? v.to : null;
+    if (!title || !to) { WHY = 'Give the announcement a title and choose who it’s for.'; return false; }
+    v = ok === 'ann-new' ? { id: v.id, title, body, to, by: u.id, at: Date.now(), reads: {} } : Object.assign({}, before, { title, body, reads: Object.assign({}, before.reads || {}, (v.reads || {})[u.id] && !(before.reads || {})[u.id] ? { [u.id]: Date.now() } : {}) });
+  }
+  if (ok === 'ann-read') {
+    const reads = Object.assign({}, before.reads || {});
+    if (v.reads && v.reads[u.id] && !reads[u.id]) reads[u.id] = Date.now();
+    v = Object.assign({}, before, { reads });
+  }
   if (ok === 'self' || ok === 'lead-edit' || ok === 'keep-owner') {
     v = Object.assign({}, v);
-    for (const f of ['id', 'role', 'status', 'email']) v[f] = before[f]; // own profile yes; access, status and sign-in email no
+    for (const f of ['id', 'role', 'status', 'email', 'shift', 'cal']) v[f] = before[f]; // shifts are set by owners; calendar links by the server // own profile yes; access, status and sign-in email no
     if (ok === 'self') v.team = before.team;
-    v.reports = before.reports || ''; // only owners set who reports to whom
+    if (ok === 'lead-edit') v.team = before.team; // only owners move people between departments
+    // who reports to whom: owners change anyone; team leads arrange the members of their own department
+    if ((v.reports || '') !== (before.reports || '')) {
+      const okLead = ok === 'lead-edit' && before.role === 'Member' && before.team === u.team;
+      if (!okLead) v.reports = before.reports || '';
+    }
     if (ok === 'keep-owner') v.role = 'Owner';
   }
   if (k.startsWith('users/')) {
     // "reports to" must point at an active team lead or owner, never at themselves
-    if (v.reports) { const boss = item('users/' + v.reports); if (!boss || boss.id === v.id || boss.status !== 'Active' || boss.role === 'Member' || v.role === 'Owner') v.reports = ''; }
+    if (v.reports) { const boss = item('users/' + v.reports); if (!C.validBoss(v, boss) || C.isUnder(v.id, boss)) v.reports = ''; } // same department only, and no loops
     if (v.status !== 'Active') C.endSessionsOf(v.id);
     if (before && before.email !== v.email) {
       const e = String(v.email || '').toLowerCase();
@@ -346,6 +669,7 @@ function applyChange(u, c) {
       else { delete C.DIR.emails[before.email]; C.DIR.emails[e] = C.wsId(); v.email = e; C.saveDir(); }
     }
   }
+  if (ok === 'ann-new') for (const x of users()) if (x.status === 'Active' && x.id !== u.id && annFor(x, v)) { const id = 'n' + C.rnd(5); put('notifs/' + id, { id, to: x.id, from: u.id, at: Date.now(), read: false, kind: 'ann', title: `${firstName(u)}: ${v.title}`, body: v.body.slice(0, 200), link: '#dashboard' }); }
   if (k.startsWith('invites/') && c.del) C.dropTokens(t => t.invite === k.slice(8));
   if (k.startsWith('att/') && !c.del && u.role !== 'Owner') v = capBreaks(v) || v; // owners may correct records by hand
   put(k, v, !!c.del);
@@ -363,6 +687,293 @@ function applyChange(u, c) {
   }
   return true;
 }
+
+// ---------- client page: /p/<link> shows one project's progress, read-only, with no names or times ----------
+function clientPage(res, token) {
+  const html = (code, body) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:" }); res.end(body); };
+  const gone = () => html(404, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Link not found</title><body style="font:16px system-ui;padding:40px;color:#222"><h1 style="font-size:22px">This link isn’t active</h1><p>Ask the team that sent it for a new one.</p>`);
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return gone();
+  let found = null;
+  C.run(() => {
+    for (const w of C.WS.values()) {
+      if (!C.enter(w.id)) continue;
+      for (const k of C.keysOf('pm/')) {
+        const pm = item(k);
+        if (!pm || !pm.share || pm.share.on !== true || pm.share.t !== token) continue;
+        const key = k.slice(3), ts = C.keysOf('tasks/').map(x => item(x)).filter(t => t && t.p === key && t.s !== 'canceled' && !t.parent);
+        found = { tz: item('ws/tz') || 'Asia/Kolkata', ws: C.wsName(), name: item('proj/' + key) || key, desc: pm.desc || '', due: pm.due || '', ms: Array.isArray(pm.ms) ? pm.ms : [], ts };
+      }
+      if (found) break;
+    }
+  });
+  if (!found) return gone();
+  const e = P.esc, ST = { backlog: 'Planned', todo: 'To do', progress: 'In progress', review: 'In review', done: 'Done' };
+  const done = found.ts.filter(t => t.s === 'done').length, pct = found.ts.length ? Math.round(done / found.ts.length * 100) : 0;
+  const msRow = m => { const mt = found.ts.filter(t => t.ms === m.id), md = mt.filter(t => t.s === 'done').length, all = m.done || (mt.length && md === mt.length);
+    return `<li><span class="dot ${all ? 'ok' : ''}"></span><b>${e(m.n)}</b><span class="mut">${m.due ? ' · ' + e(new Date(m.due + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })) : ''}${mt.length ? ` · ${md} of ${mt.length} done` : ''}</span></li>`; };
+  const order = ['progress', 'review', 'todo', 'backlog', 'done'];
+  const rows = found.ts.slice().sort((a, b) => order.indexOf(a.s) - order.indexOf(b.s)).map(t => `<tr><td>${e(t.title)}</td><td><span class="st s-${t.s}">${ST[t.s] || e(t.s)}</span></td><td class="mut">${t.due && t.due !== 'No date' ? e(t.due) : ''}</td></tr>`).join('');
+  html(200, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${e(found.name)} · progress</title>
+<style>body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f6f6f4;color:#18181b}main{max-width:820px;margin:0 auto;padding:36px 20px 60px}
+.k{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#71717a}h1{font-size:28px;margin:6px 0 4px}.mut{color:#71717a}.card{background:#fff;border:1px solid #e4e4e7;border-radius:16px;padding:20px;margin-top:18px}
+.bar{height:10px;border-radius:99px;background:#eeeeec;overflow:hidden;margin-top:10px}.bar i{display:block;height:100%;background:#18181b;border-radius:99px}ul{list-style:none;padding:0;margin:8px 0 0}li{padding:7px 0;border-top:1px solid #f0f0ee;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}li:first-child{border:0}
+.dot{width:9px;height:9px;border-radius:50%;border:2px solid #a1a1aa;flex:none;transform:translateY(1px)}.dot.ok{background:#16a34a;border-color:#16a34a}table{width:100%;border-collapse:collapse;margin-top:6px}td{padding:9px 6px;border-top:1px solid #f0f0ee;vertical-align:top}tr:first-child td{border:0}
+.st{font-size:12.5px;padding:2px 9px;border-radius:99px;background:#f4f4f5;white-space:nowrap}.s-done{background:#dcfce7;color:#166534}.s-progress{background:#e0e7ff;color:#3730a3}.s-review{background:#fef3c7;color:#92400e}footer{margin-top:26px;font-size:12.5px;color:#a1a1aa}</style></head>
+<body><main><div class="k">${e(found.ws)} · project progress</div><h1>${e(found.name)}</h1>${found.desc ? `<p class="mut" style="margin:0">${e(found.desc)}</p>` : ''}
+<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>${pct}% complete</b><span class="mut">${done} of ${found.ts.length} tasks done${found.due ? ' · due ' + e(found.due) : ''}</span></div><div class="bar"><i style="width:${pct}%"></i></div></div>
+${found.ms.length ? `<div class="card"><b>Milestones</b><ul>${found.ms.map(msRow).join('')}</ul></div>` : ''}
+<div class="card"><b>Tasks</b>${rows ? `<table>${rows}</table>` : '<p class="mut">No tasks yet.</p>'}</div>
+<footer>Updated ${e(new Date().toLocaleString('en-GB', { timeZone: found.tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}. Read-only page shared by ${e(found.ws)}.</footer></main></body></html>`);
+}
+
+// ---------- time log, audit log, daily digest, weekly report, calendar feed, insights ----------
+const MONS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// task due dates are stored as "Dec 22": find the year that puts it closest to today
+function dueKey(due, today) {
+  const m = /^([A-Z][a-z]{2}) (\d{1,2})$/.exec(due || ''); if (!m || MONS.indexOf(m[1]) < 0) return '';
+  const mk = y => `${y}-${String(MONS.indexOf(m[1]) + 1).padStart(2, '0')}-${String(+m[2]).padStart(2, '0')}`;
+  const y = +today.slice(0, 4), k = mk(y), diff = (Date.parse(k) - Date.parse(today)) / 864e5;
+  return diff > 200 ? mk(y - 1) : diff < -200 ? mk(y + 1) : k;
+}
+const isOpenTask = t => t && !['done', 'canceled'].includes(t.s);
+const hrs = n => { const h = n / 36e5; return h >= 10 ? Math.round(h) + 'h' : (Math.round(h * 10) / 10) + 'h'; };
+const firstName = u => ((u && u.name) || 'Someone').split(' ')[0];
+// email preferences live on the person (Settings → Notifications); unset means the default
+const wantMail = (u, k, def) => { const v = u && u.nm && u.nm[k + ':email']; return v === undefined || v === null ? def : !!v; };
+function wsClock(now = Date.now()) {
+  const tz = item('ws/tz') || 'Asia/Kolkata';
+  try { return new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now); } catch (e) { return '00:00'; }
+}
+const weekdayOf = key => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(key + 'T12:00:00Z').getUTCDay()];
+
+// every change to a task's time is written down per day, project and person, so time can be reported for any period
+// (the task only keeps a running total). Every saved change is also appended to the workspace's audit log.
+const AUDIT_DIR = path.join(C.DATA_DIR, 'audit');
+const AUDIT_SKIP = /^(notifs|seq)\//;
+let auditBuf = new Map();
+function auditFlush() {
+  if (!auditBuf.size) return;
+  const b = auditBuf; auditBuf = new Map();
+  try { fs.mkdirSync(AUDIT_DIR, { recursive: true }); for (const [f, lines] of b) fs.appendFileSync(path.join(AUDIT_DIR, f), lines.join('')); } catch (e) { console.error('audit log write failed:', e.message); }
+}
+setInterval(auditFlush, 2000).unref();
+process.on('exit', auditFlush);
+C.onPut((k, before, v, del) => {
+  const ws = C.wsId(); if (!ws) return;
+  const by = C.ctx().by || 'system';
+  if (k.startsWith('tasks/') && before && v) {
+    const d = (+v.spent || 0) - (+before.spent || 0);
+    if (d > 0 && d < 7 * 864e5) {
+      const day = todayKey(), L = (C.D().tlog = C.D().tlog || {}), P = (L[day] = L[day] || {}), row = (P[v.p] = P[v.p] || {}), who = v.a || by;
+      row[who] = (row[who] || 0) + d;
+      const keys = Object.keys(L); if (keys.length > 430) for (const old of keys.sort().slice(0, keys.length - 430)) delete L[old];
+    }
+  }
+  if (AUDIT_SKIP.test(k)) return;
+  const op = del ? 'del' : before == null ? 'add' : 'edit';
+  let f = [];
+  if (op === 'edit' && before && typeof before === 'object' && v && typeof v === 'object') f = [...new Set([...Object.keys(before), ...Object.keys(v)])].filter(x => !same(before[x], v[x])).slice(0, 12);
+  if (op === 'edit' && same(before, v)) return; // saved again without a change
+  const file = `${ws}-${new Date().toISOString().slice(0, 7)}.jsonl`;
+  if (!auditBuf.has(file)) auditBuf.set(file, []);
+  auditBuf.get(file).push(JSON.stringify({ t: Date.now(), by, k, op, f }) + '\n');
+});
+function readAudit(ws, month, max = 2000) {
+  if (!/^\d{4}-\d{2}$/.test(month)) return [];
+  auditFlush();
+  let txt = ''; try { txt = fs.readFileSync(path.join(AUDIT_DIR, `${ws}-${month}.jsonl`), 'utf8'); } catch (e) { return []; }
+  const lines = txt.split('\n').filter(Boolean), out = [];
+  for (let i = lines.length - 1; i >= 0 && out.length < max; i--) { try { out.push(JSON.parse(lines[i])); } catch (e) {} }
+  return out;
+}
+
+// what each person should see first thing in the morning
+function digestFor(u, today) {
+  const vis = C.keysOf('tasks/').map(k => item(k)).filter(t => t && C.canSeeTask(u, t));
+  const mine = vis.filter(t => t.a === u.id && isOpenTask(t));
+  const overdue = mine.filter(t => { const d = dueKey(t.due, today); return d && d < today; });
+  const dueToday = mine.filter(t => dueKey(t.due, today) === today);
+  const going = mine.filter(t => t.s === 'progress' && !overdue.includes(t) && !dueToday.includes(t));
+  const review = vis.filter(t => t.s === 'review' && t.a !== u.id && TASKS.maySignOff(u, t) && (t.by === u.id || u.role !== 'Member'));
+  const asks = C.keysOf('req/').map(k => item(k)).filter(r => r && r.status === 'pending' && mayDecide(u, r));
+  const anns = C.keysOf('ann/').map(k => item(k)).filter(a => a && annFor(u, a) && a.by !== u.id && !(a.reads || {})[u.id]);
+  const n = overdue.length + dueToday.length + going.length + review.length + asks.length + anns.length;
+  if (!n) return null;
+  const li = t => `<li><b>${P.esc(t.id)}</b> ${P.esc(t.title)}${t.due && t.due !== 'No date' ? ` <span style="color:#888">· due ${P.esc(t.due)}</span>` : ''}</li>`;
+  const sec = (title, arr, fn) => arr.length ? `<p style="margin:16px 0 4px"><b>${title}</b></p><ul style="margin:0;padding-left:18px">${arr.slice(0, 12).map(fn).join('')}${arr.length > 12 ? `<li>and ${arr.length - 12} more</li>` : ''}</ul>` : '';
+  const html = `<p>Good morning, ${P.esc(firstName(u))}. Here’s your day.</p>`
+    + sec('Overdue', overdue, li) + sec('Due today', dueToday, li) + sec('In progress', going, li)
+    + sec('Waiting for your sign-off', review, li)
+    + sec('Requests waiting for you', asks, r => `<li>${P.esc((item('users/' + r.by) || {}).name || 'Someone')}: ${P.esc(reqWhat(r))}</li>`)
+    + sec('Announcements', anns, a => `<li><b>${P.esc(a.title)}</b></li>`);
+  const text = [`Good morning, ${firstName(u)}.`, overdue.length && `${overdue.length} overdue`, dueToday.length && `${dueToday.length} due today`, review.length && `${review.length} waiting for your sign-off`, asks.length && `${asks.length} requests waiting for you`].filter(Boolean).join('\n');
+  return { to: u.email, subject: `Your day: ${[overdue.length && overdue.length + ' overdue', dueToday.length && dueToday.length + ' due today', going.length && going.length + ' in progress'].filter(Boolean).join(', ') || 'what’s waiting for you'}`, title: 'Your day in Dude', html, text, button: ['Open Dude', (PUBLIC_URL || '') + '/#dashboard'] };
+}
+// a team lead's end-of-day summary of their people
+function summaryFor(u, today) {
+  const ppl = users().filter(x => x.status === 'Active' && x.id !== u.id && (u.role === 'Owner' ? x.role !== 'Owner' : C.isUnder(u.id, x)));
+  if (!ppl.length) return null;
+  const now = Date.now(), rows = [], absent = [], leave = [];
+  for (const x of ppl) {
+    const a = item(`att/${today}|${x.id}`);
+    if (a && a.leave) { leave.push(x); continue; }
+    if (!a || !ms(a.in)) { if (!(a && a.halfLeave)) absent.push(x); continue; }
+    const done = C.keysOf('tasks/').map(k => item(k)).filter(t => t && t.a === x.id && t.s === 'done' && t.doneAt && todayKey(t.doneAt) === today).length;
+    rows.push(`<tr><td style="padding:4px 10px 4px 0">${P.esc(x.name)}</td><td style="padding:4px 10px 4px 0">${clockAt(ms(a.in))}${a.out ? '–' + clockAt(ms(a.out)) : ' (still in)'}</td><td style="padding:4px 10px 4px 0">${hrs(worked(a, a.out ? ms(a.out) : now))}</td><td style="padding:4px 0">${done} done</td></tr>`);
+  }
+  const overdue = C.keysOf('tasks/').map(k => item(k)).filter(t => isOpenTask(t) && ppl.some(x => x.id === t.a) && (d => d && d < today)(dueKey(t.due, today)));
+  const html = `<p>Here’s how your team’s day went.</p>${rows.length ? `<table style="border-collapse:collapse;font-size:14px">${rows.join('')}</table>` : '<p>Nobody checked in today.</p>'}`
+    + (absent.length ? `<p><b>Didn’t check in:</b> ${absent.map(x => P.esc(x.name)).join(', ')}</p>` : '')
+    + (leave.length ? `<p><b>On leave:</b> ${leave.map(x => P.esc(x.name)).join(', ')}</p>` : '')
+    + (overdue.length ? `<p><b>${overdue.length} overdue task${overdue.length === 1 ? '' : 's'}</b> in your team.</p>` : '');
+  return { to: u.email, subject: `Team summary: ${rows.length} of ${ppl.length} checked in today`, title: 'Your team today', html, text: `${rows.length} of ${ppl.length} checked in today.`, button: ['Open Dude', (PUBLIC_URL || '') + '/#attendance'] };
+}
+// people whose hours look unhealthy over the last two weeks
+function careList(viewer, today) {
+  const out = [], days = []; for (let i = 14; i >= 1; i--) days.push(addDays(today, -i));
+  for (const x of users()) {
+    if (x.status !== 'Active' || x.id === viewer.id || !(viewer.role === 'Owner' || C.isUnder(viewer.id, x))) continue;
+    const shift = (autoRules(x.id).outH || 9) * 36e5;
+    let n = 0, total = 0, long = 0, noBreak = 0, off = 0, streak = 0, best = 0;
+    for (const d of days) {
+      const a = item(`att/${d}|${x.id}`);
+      if (!a || !ms(a.in)) { streak = 0; continue; }
+      const w = worked(a, a.out ? ms(a.out) : ms(a.in) + shift);
+      n++; total += w; streak++; best = Math.max(best, streak);
+      if (w > shift + 90 * 6e4) long++;
+      if (w > 6 * 36e5 && !(a.breaks || []).some(b => !b.auto)) noBreak++;
+      if (!workingDayKey(d)) off++;
+    }
+    if (!n) continue;
+    const avg = total / n, why = [];
+    if (long >= 3) why.push(`${long} days well over their shift`);
+    if (avg > shift + 36e5) why.push(`averaging ${hrs(avg)} a day`);
+    if (noBreak >= 3) why.push(`${noBreak} long days without a break`);
+    if (best >= 7) why.push(`${best} days in a row without a day off`);
+    if (off >= 2) why.push(`worked ${off} days off or holidays`);
+    if (why.length) out.push({ id: x.id, name: x.name, why, avg: Math.round(avg / 6e4), days: n });
+  }
+  return out.sort((a, b) => b.why.length - a.why.length || b.avg - a.avg);
+}
+// time spent per project and person between two days (both included), from the time log
+function timeReport(viewer, from, to) {
+  const L = C.D().tlog || {}, rows = {};
+  for (const [day, P2] of Object.entries(L)) {
+    if (day < from || day > to) continue;
+    for (const [p, ppl] of Object.entries(P2)) {
+      if (!C.canSeeProj(viewer, p)) continue;
+      for (const [uid, n] of Object.entries(ppl)) {
+        if (viewer.role === 'Member' && uid !== viewer.id) continue;
+        const r = (rows[p + '|' + uid] = rows[p + '|' + uid] || { p, uid, ms: 0 }); r.ms += n;
+      }
+    }
+  }
+  return Object.values(rows);
+}
+// the owner's Monday email: last week at a glance
+function weeklyFor(u, today) {
+  const from = addDays(today, -7), to = addDays(today, -1), inWeek = at => { const d = at && todayKey(at); return d && d >= from && d <= to; };
+  const all = C.keysOf('tasks/').map(k => item(k)).filter(Boolean);
+  const done = all.filter(t => t.s === 'done' && inWeek(t.doneAt)), made = all.filter(t => inWeek(t.at || t.created));
+  const overdue = all.filter(t => isOpenTask(t) && (d => d && d < today)(dueKey(t.due, today)));
+  const by = {}; for (const t of done) by[t.a] = (by[t.a] || 0) + 1;
+  const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, n]) => `${P.esc((item('users/' + id) || {}).name || 'Someone')} (${n})`);
+  let work = 0, late = 0, leaveDaysN = 0;
+  const R = item('cfg/R') || {}, start = R.start || '09:30';
+  for (const k of C.keysOf('att/')) {
+    const d = k.slice(4, 14); if (d < from || d > to) continue;
+    const a = item(k); if (!a) continue;
+    if (a.leave) { leaveDaysN++; continue; }
+    if (ms(a.in)) { work += worked(a, a.out ? ms(a.out) : ms(a.in) + 9 * 36e5); if (clockAt(ms(a.in)) > start) late++; }
+  }
+  const time = timeReport(u, from, to), perP = {}; for (const r of time) perP[r.p] = (perP[r.p] || 0) + r.ms;
+  const projRows = Object.entries(perP).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([p, n]) => `<li>${P.esc(item('proj/' + p) || p)}: ${hrs(n)}</li>`).join('');
+  const care = careList(u, today), asks = C.keysOf('req/').map(k => item(k)).filter(r => r && r.status === 'pending');
+  const html = `<p>Last week (${fmtDay(from)} – ${fmtDay(to)}) at ${P.esc(C.wsName())}:</p><ul style="padding-left:18px">`
+    + `<li><b>${done.length}</b> task${done.length === 1 ? '' : 's'} finished, ${made.length} new</li>`
+    + `<li><b>${overdue.length}</b> overdue now</li>`
+    + `<li><b>${hrs(work)}</b> worked in total${late ? `, ${late} late check-in${late === 1 ? '' : 's'}` : ''}${leaveDaysN ? `, ${leaveDaysN} day${leaveDaysN === 1 ? '' : 's'} of leave` : ''}</li>`
+    + (asks.length ? `<li><b>${asks.length}</b> request${asks.length === 1 ? '' : 's'} still waiting for a decision</li>` : '') + '</ul>'
+    + (top.length ? `<p><b>Finished the most:</b> ${top.join(', ')}</p>` : '')
+    + (projRows ? `<p style="margin-bottom:4px"><b>Time by project</b></p><ul style="margin-top:0;padding-left:18px">${projRows}</ul>` : '')
+    + (care.length ? `<p style="margin-bottom:4px"><b>People to check on</b></p><ul style="margin-top:0;padding-left:18px">${care.slice(0, 6).map(c => `<li>${P.esc(c.name)}: ${P.esc(c.why.join(', '))}</li>`).join('')}</ul>` : '');
+  return { to: u.email, subject: `Your week at ${C.wsName()}: ${done.length} done, ${overdue.length} overdue`, title: 'Last week at a glance', html, text: `${done.length} tasks finished, ${overdue.length} overdue, ${hrs(work)} worked.`, button: ['Open reports', (PUBLIC_URL || '') + '/#reports'] };
+}
+// which emails go out now for this workspace. Each one goes once a day (the weekly one once a week), and only in its
+// time window, so a restart never sends yesterday's digest late.
+function dueJobs(today, clock) {
+  const J = (C.D().jobs = C.D().jobs || {}), out = [], work = workingDayKey(today);
+  if (work && clock >= '09:00' && clock < '12:00' && J.am !== today) { J.am = today; out.push('am'); }
+  if (work && clock >= '18:30' && clock < '22:00' && J.pm !== today) { J.pm = today; out.push('pm'); }
+  if (weekdayOf(today) === 'Mon' && clock >= '09:00' && clock < '13:00' && J.wk !== today) { J.wk = today; out.push('wk'); }
+  return out;
+}
+function buildMails(kind, today) {
+  const out = [];
+  for (const u of users()) {
+    if (u.status !== 'Active' || !u.email) continue;
+    let m = null;
+    if (kind === 'am' && wantMail(u, 'digest', true)) m = digestFor(u, today);
+    if (kind === 'pm' && u.role !== 'Member' && wantMail(u, 'summary', true)) m = summaryFor(u, today);
+    if (kind === 'wk' && u.role === 'Owner' && wantMail(u, 'weekly', true)) m = weeklyFor(u, today);
+    if (m) out.push(m);
+  }
+  return out;
+}
+function runJobs() {
+  for (const w of C.WS.values()) {
+    try {
+      C.run(() => {
+        if (!C.enter(w.id)) return;
+        const today = todayKey(), kinds = dueJobs(today, wsClock());
+        if (!kinds.length) return;
+        save();
+        if (!mail.ready()) return;
+        for (const kind of kinds) for (const m of buildMails(kind, today)) mail.send(m).catch(e => console.error('digest email failed:', e.message));
+      });
+    } catch (e) { console.error('email jobs failed for', w.id, e.message); }
+  }
+}
+setInterval(runJobs, 5 * 6e4).unref(); setTimeout(runJobs, 15e3).unref();
+
+// calendar feed: a private link per person that Google Calendar, Outlook or Apple Calendar can subscribe to
+function calToken(u, fresh) {
+  const cal = (C.D().cal = C.D().cal || {});
+  let t = Object.keys(cal).find(k => cal[k] === u.id);
+  if (t && fresh) { delete cal[t]; t = null; }
+  if (!t) { t = C.rnd(24); cal[t] = u.id; save(); }
+  return t;
+}
+function icsEsc(s) { return String(s || '').replace(/[\\;,]/g, m => '\\' + m).replace(/\r?\n/g, '\\n'); }
+function calFeed(res, token) {
+  const gone = () => { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found\n'); };
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return gone();
+  let body = null;
+  C.run(() => {
+    for (const w of C.WS.values()) {
+      if (!C.enter(w.id)) continue;
+      const uid = (C.D().cal || {})[token]; if (!uid) continue;
+      const u = item('users/' + uid); if (!u || u.status !== 'Active') return;
+      const today = todayKey(), host = (PUBLIC_URL || 'https://dude').replace(/^https?:\/\//, ''), stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+      const ev = [], day = k => k.replace(/-/g, '');
+      const add = (id, from, to, title, desc) => ev.push(['BEGIN:VEVENT', `UID:${id}@${host}`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${day(from)}`, `DTEND;VALUE=DATE:${day(addDays(to, 1))}`, `SUMMARY:${icsEsc(title)}`, desc ? `DESCRIPTION:${icsEsc(desc)}` : '', 'TRANSP:TRANSPARENT', 'END:VEVENT'].filter(Boolean).join('\r\n'));
+      for (const k of C.keysOf('tasks/')) {
+        const t = item(k); if (!t || t.a !== uid || !isOpenTask(t) || !C.canSeeTask(u, t)) continue;
+        const d = dueKey(t.due, today); if (d) add('task-' + t.id, d, d, `${t.id} ${t.title}`, `${item('proj/' + t.p) || t.p} · ${PUBLIC_URL || ''}/#board`);
+      }
+      for (const r of reqsOf(uid, x => x.kind === 'leave' && x.status === 'approved')) add('leave-' + r.id, r.from, r.to, r.half ? 'Half day off' : 'On leave', '');
+      for (const h of (item('cfg/hol') || [])) if (h && DAY.test(h.d)) add('hol-' + h.d, h.d, h.d, h.n || 'Holiday', '');
+      body = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Dude//Tasks//EN', 'CALSCALE:GREGORIAN', `X-WR-CALNAME:${icsEsc('Dude · ' + C.wsName())}`, 'X-PUBLISHED-TTL:PT1H', ...ev, 'END:VCALENDAR'].join('\r\n') + '\r\n';
+      return;
+    }
+  });
+  if (!body) return gone();
+  res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
+  res.end(body);
+}
+
+// announcements: owners write to everyone or a department, team leads to their own department
+const annFor = (u, a) => a.to === 'all' || a.to === u.team || a.by === u.id || u.role === 'Owner';
 
 // ---------- API ----------
 async function api(req, res, url) {
@@ -540,7 +1151,7 @@ async function api(req, res, url) {
         const inv = item('invites/' + x.invite);
         if (!inv) return send(res, 404, { error: 'This invite was revoked.' });
         if (C.DIR.emails[inv.email]) return send(res, 409, { error: 'An account with this email already exists. Sign in instead.' });
-        u = makeUser({ name: clean(b.name, 60) || inv.name, email: inv.email, role: inv.role, team: inv.team, title: inv.title, ob: true });
+        u = makeUser({ name: clean(b.name, 60) || inv.name, email: inv.email, role: inv.role, team: inv.team, title: inv.title, ob: true, reports: inv.reports });
         put('invites/' + x.invite, null, true);
         notifyJoined(u, inv);
       } else {
@@ -559,8 +1170,22 @@ async function api(req, res, url) {
   const me = sessionUser(req);
   if (!me) return send(res, 401, { error: 'Please sign in.' });
   const D = C.D();
+  C.ctx().by = me.id;
+  if (p === '/api/cal' && (m === 'GET' || m === 'POST')) return send(res, 200, { url: absUrl(req, '/cal/' + calToken(me, m === 'POST') + '.ics') });
+  if (p === '/api/audit' && m === 'GET') {
+    if (me.role !== 'Owner') return send(res, 403, { error: 'Owners only.' });
+    return send(res, 200, { items: readAudit(C.wsId(), url.searchParams.get('m') || new Date().toISOString().slice(0, 7)) });
+  }
+  if (p === '/api/insights' && m === 'GET') {
+    const today = todayKey(), from = url.searchParams.get('from'), to = url.searchParams.get('to');
+    if (!DAY.test(from || '') || !DAY.test(to || '')) return send(res, 400, { error: 'Pick a period.' });
+    return send(res, 200, { time: timeReport(me, from, to), care: me.role === 'Member' ? [] : careList(me, today) });
+  }
+  if (p === '/api/test/mail' && m === 'GET' && process.env.DUDE_TEST_JOBS === '1') { const d = url.searchParams.get('day') || todayKey(); return send(res, 200, { mails: buildMails(url.searchParams.get('kind'), d), due: dueJobs(d, url.searchParams.get('clock') || wsClock()) }); }
 
+  if (p === '/api/my-ip' && m === 'GET') return me.role === 'Owner' ? send(res, 200, { ip: clientIp(req) }) : send(res, 403, { error: 'Owners only.' });
   if (p === '/api/sync' && m === 'GET') {
+    markSeen(me.id);
     // privacy is enforced here, not only on screen: each person gets only the tasks, projects,
     // attendance and notifications they're allowed to see
     let since = +url.searchParams.get('since') || 0;
@@ -576,11 +1201,14 @@ async function api(req, res, url) {
     return send(res, 200, { rev: D.rev, items: out, me: me.id });
   }
   if (p === '/api/sync' && m === 'POST') {
+    markSeen(me.id);
     const ch = Array.isArray(b.changes) ? b.changes.slice(0, 2000) : [];
     const rejected = [];
-    for (const c of ch) if (!applyChange(me, c)) rejected.push(c.k);
+    REQ_IP = clientIp(req);
+    const why = {};
+    for (const c of ch) if (!applyChange(me, c)) { rejected.push(c.k); if (WHY) why[c.k] = WHY; }
     save();
-    const fix = rejected.map(k => D.items[k] && !D.items[k].del ? { k, v: D.items[k].v } : { k, del: true }); // so the app can undo it
+    const fix = rejected.map(k => Object.assign(D.items[k] && !D.items[k].del ? { k, v: D.items[k].v } : { k, del: true }, why[k] ? { why: why[k] } : {})); // so the app can undo it
     return send(res, 200, { rev: D.rev, rejected: fix });
   }
   if (p === '/api/password' && m === 'POST') {
@@ -804,12 +1432,20 @@ C.load();
 C.run(() => { let n = 0; for (const w of C.WS.values()) { C.enter(w.id); const D = C.D(); let ch = false;
   for (const [k, it] of Object.entries(D.items || {})) { if (!it || it.del || it.v === undefined) continue; const j = JSON.stringify(it.v), v = C.scrub(it.v); if (JSON.stringify(v) !== j) { it.v = v; it.rev = ++D.rev; ch = true; n++; } }
   if (ch) C.saveWs(w, true); } if (n) console.log(`Made ${n} saved item(s) safe to display`); });
-C.backup(); setInterval(() => C.backup(), 864e5).unref();
+// one-time: a department without a lead gets its only team lead as its lead
+C.run(() => { for (const w of C.WS.values()) { C.enter(w.id); let ch = false;
+  for (const k of C.keysOf('depts/')) { const d = item(k) || {}, name = k.slice(6); if (d.lead && (item('users/' + d.lead) || {}).status === 'Active') continue;
+    const ls = users().filter(u => u.role === 'Lead' && u.status === 'Active' && u.team === name && !C.keysOf('depts/').some(k2 => (item(k2) || {}).lead === u.id));
+    if (ls.length === 1) { put(k, Object.assign({}, d, { lead: ls[0].id })); ch = true; } }
+  if (ch) C.saveWs(w, true); } });
+C.backup(); setInterval(() => C.backup(), 6 * 36e5).unref(); // every 6 hours into today's folder; 14 days are kept
 const server = http.createServer((req, res) => C.run(() => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   const fail = e => { console.error(e); if (!res.headersSent) send(res, 500, { error: 'Server error' }); else res.end(); };
   if (p === '/healthz') { res.writeHead(200); return res.end('ok\n'); }
+  if (p.startsWith('/p/') && req.method === 'GET') { try { return clientPage(res, p.slice(3)); } catch (e) { return fail(e); } }
+  if (/^\/cal\/[\w-]+\.ics$/.test(p) && req.method === 'GET') { try { return calFeed(res, p.slice(5, -4)); } catch (e) { return fail(e); } }
   if (p === '/mcp' || p === '/mcp/') return MCP.endpoint(req, res).catch(fail);
   if (MCP.isOauthPath(p)) return MCP.oauth(req, res, url, sessionUser).catch(fail);
   if (p.startsWith('/auth/google')) return google(req, res, url).catch(e => { console.error(e); gFail(res, 'Something went wrong with Google sign-in. Try again.'); });
@@ -821,3 +1457,6 @@ const server = http.createServer((req, res) => C.run(() => {
 server.listen(PORT, () => console.log(`Dude listening on ${PORT}, ${C.WS.size} workspace(s), sign-up ${ALLOW_SIGNUP ? 'open' : 'closed'}, Google sign-in ${googleReady() ? 'on' : 'off'}, email ${mail.ready() ? 'on, from ' + mail.FROM_EMAIL : 'off'}, MCP at ${PUBLIC_URL || ''}/mcp`));
 const stop = () => { C.saveAll(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); };
 process.on('SIGTERM', stop); process.on('SIGINT', stop);
+// a stray error must never lose data: log it, save everything, and let Docker restart the server cleanly
+process.on('unhandledRejection', e => console.error('Unhandled promise rejection:', e && e.stack || e));
+process.on('uncaughtException', e => { console.error('Unexpected error:', e && e.stack || e); try { C.saveAll(); } catch (_) {} process.exit(1); });

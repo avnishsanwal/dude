@@ -19,7 +19,7 @@ body:
     validations: { required: true }
   - type: input
     id: version
-    attributes: { label: Version or commit, placeholder: "1.0.0 or a1b2c3d" }
+    attributes: { label: Version or commit, placeholder: "1.1.0 or a1b2c3d" }
   - type: textarea
     id: logs
     attributes: { label: Logs or screenshots, description: "Output of docker logs dude-app, browser console errors. Remove any secrets.", render: text }

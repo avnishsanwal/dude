@@ -167,6 +167,11 @@ Ask in plain words: *"Who is late today?"*, *"Which tasks are over estimate?"*, 
 | 🔔 **Notifications** | In-app and email: mentions, assignments, reviews, leave requests, monthly winners. |
 | 🌗 **Light and dark** | A clean, keyboard-friendly UI (`⌘K` search) that works on desktop and as an installable mobile web app. |
 | 📎 **Real files** | Uploads stored per workspace, 2 GB per company, served only to signed-in members. |
+| 🙋 **Requests** | Overtime, leave (with yearly allowances and half days) and attendance fixes, approved by the team lead. |
+| 🏁 **Project control** | Timeline, milestones, dependencies, repeating tasks, templates, workload, sign-off and a read-only client link. |
+| 📣 **Staying in the loop** | Announcements with read receipts, a morning email, an evening team summary and a weekly owner report. |
+| 📅 **Calendar feed** | A private link that shows due dates, leave and holidays in Google Calendar, Outlook or Apple Calendar. |
+| 🧾 **Activity log** | Owners see every saved change: who made it and what changed. |
 | 🧩 **Apps** | Turn modules (attendance, planner, Dude of the Month, AI) on or off per workspace. |
 
 ---

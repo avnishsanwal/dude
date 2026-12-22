@@ -4,6 +4,45 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 1.1.0 (2026-12-22)
+
+### Added (reports)
+- Click any name in Reports to see that person in depth for the chosen period: what they're doing right now, what needs attention, every open and finished task with time against estimate, attendance day by day with notes, time per project and their requests. A Back button returns to the list.
+
+### Added (messages, insights, calendar, audit)
+- Morning email for everyone with their overdue, due-today and in-progress tasks, sign-offs and requests waiting for them. Evening team summary for team leads and owners. Monday report for owners. Each can be turned off in Settings → Notifications.
+- Announcements with read receipts: a banner until people tap Got it; owners and team leads see who hasn't read it.
+- Comments take image and PDF attachments with previews, and reactions. Image attachments on tasks show a thumbnail.
+- Reports: time per project and client for any week or month (with CSV), and a "People to check on" list for long days, skipped breaks and no days off.
+- Private calendar link (Settings → Notifications) for Google Calendar, Outlook or Apple Calendar: due dates, approved leave and holidays.
+- Activity log for owners (Settings → Activity log): every saved change, who made it and what changed.
+
+### Fixed
+- Opening a client link could stop the server.
+
+### Changed (teams)
+- Only team leads and owners can create or delete teams. Members can still join and leave them.
+
+### Added (tasks)
+- Task templates: save a task as a template; new tasks can start from one.
+- Workload view: this week's capacity against remaining estimates, per person.
+- Milestones and project health on the board.
+- Sign-off: projects can require the project lead to mark tasks done.
+- Client link: a read-only progress page for a project, with no names, that can be turned off.
+
+### Added (attendance, part 2)
+- **Leave types and yearly allowance** (Settings → Work hours): casual, sick and unpaid by default; people see what they
+  have left, half days count as 0.5, and requests over the allowance are refused with the days left.
+- **Half-day leave**: the person still checks in and is checked out after half their shift.
+- **Timesheet** (Reports): hours worked, expected and extra hours, overtime, leave by type, late and early days per
+  person for the period, as a spreadsheet for payroll.
+- **Shifts**: owners add shifts (including night shifts) and pick who works them; lateness and the automatic check-out
+  follow each person's own shift.
+- **Where people can check in**: anywhere (the place is noted) or only at the office, by office internet address or
+  distance from the office.
+- **Attendance fixes**: people ask their team lead to correct a day's check-in and check-out times from the last month.
+- When the server refuses a change, the app now says why instead of a general message.
+
 ### Added
 - Email confirmation on sign-up. After confirming, people with pending invites choose which workspace to join,
   or start a new organization. Google sign-up does the same in one click.
@@ -14,6 +53,14 @@ All notable changes to this project are documented here. The format follows [Kee
   ends by itself when the time runs out, and the server enforces it too.
 - Reporting lines: every member reports to one team lead, and team leads report to the owner. Owners set
   "Reports to" in Members & teams, which also shows the chart. Team leads see and manage their direct reports.
+- Departments are the backbone of the hierarchy: each department has one team lead and its people report to
+  them. Owners create, rename and delete departments (people are moved, never removed) and pick each team lead;
+  levels inside a department are optional. Team leads arrange only their own department.
+- Teams across departments and visibility rules moved to an Advanced section in Members & teams.
+- Org chart canvas (opened from Members & teams, owners and team leads only): a drag-and-drop board (pan, zoom, fit) where you drop a person onto their new manager.
+  Owners see and arrange the whole organization and can add or promote team leads; team leads see and arrange
+  only their own branch and can pull in department members who have no team lead yet. Any number of levels,
+  loops are refused, and the server enforces the same rules. People a team lead invites report to them.
 - Reports: "One person" option for anyone, including owners and team leads.
 - `DUDE_BIND` setting to keep the port off the internet when Dude runs behind a reverse proxy.
 
@@ -29,6 +76,48 @@ All notable changes to this project are documented here. The format follows [Kee
 - The CRM link refuses private and internal network addresses.
 - Rate limits use the address added by your reverse proxy, so a forged X-Forwarded-For header no longer gets around them.
 - Email links no longer trust the Host header when `PUBLIC_URL` isn't set.
+
+### Fixed
+- Departments whose names have spaces or punctuation ("Sales Department") couldn't be given a team lead, renamed
+  or removed: the change was refused and snapped back. They now save like any other department.
+
+### Added (attendance)
+- **Overtime and leave requests** (new Requests page): people ask their team lead for extra hours on a day or for
+  leave from one day to another, with a reason. Team leads ask the owner. The approver is notified, approves or declines
+  with an optional note, and the person is told. Approved overtime moves that day's automatic check-out back by the
+  extra hours (and reopens the day if they were already checked out); approved leave marks those working days as leave,
+  skipping holidays and days off. Owners can decide any request; approvals can be canceled while still ahead.
+- **Automatic check-out after a full shift**: once someone has worked a full shift (breaks not counted), Dude checks
+  them out at the moment it was reached, stops their task timers and tells them. Days left open from earlier are closed
+  the same way. Owners set the hours in Settings → Work hours (0 turns it off).
+- **Automatic break when the device goes away**: if Dude hears nothing from someone's device for 5 minutes (tab closed,
+  computer asleep or lid shut), they're put on a break from the moment it went quiet and their timers pause. They must
+  click "Resume work" when they're back. These breaks don't use up the daily break allowance. Adjustable in
+  Settings → Work hours (0 turns it off).
+
+### Added (reliability and new features)
+- **Repeating tasks**: make any task repeat every working day, every week or every month. The server makes each new
+  copy (with a fresh checklist) shortly after midnight and tells the assignee. Daily copies skip holidays and days off.
+- **Holidays**: owners add company holidays in Settings → Work hours, or add India's national holidays in one click.
+  Nobody is marked absent or late on holidays or non-working days, and the dashboard says so.
+- **Task dependencies**: "Blocked by" relations now matter. A blocked task can't be started until the tasks it waits on
+  are done, shows who it is waiting on, and its assignee is notified when it is unblocked. Loops are refused.
+- **Timeline view** on Tasks: each task as a bar from its start date to its due date, with today, weekends, holidays,
+  overdue and blocked tasks marked. Start and due dates can now be changed from the task panel.
+- An "Offline" badge while the server can't be reached; changes are sent the moment the connection returns, and the
+  app warns before closing a tab with unsaved changes.
+
+### Fixed (reliability)
+- One damaged company file no longer stops the server for every company: it is restored from the newest backup.
+- Backups now refresh every 6 hours (14 days kept), not once a day.
+- An unexpected server error saves everything before the server restarts.
+- A page that fails to draw shows a "Reload" message instead of a blank screen.
+- The server fills in missing task fields, so half-filled tasks can't break pages.
+
+### Changed
+- New look in the style of modern pro tools: calm neutral surfaces, thin borders instead of shadows, one indigo
+  accent used sparingly, the Geist typeface, compact controls, a flush sidebar and side panel, and quick, subtle
+  motion. Works in light and dark mode and respects "reduce motion".
 
 ### Fixed
 - Month names were stuck on November 2026 in Attendance and Dude of the Month.

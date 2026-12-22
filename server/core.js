@@ -65,12 +65,28 @@ function newWorkspace(name) {
   return w;
 }
 
+// reads a saved JSON file; if it is damaged, keeps the damaged copy aside and falls back to the newest daily backup,
+// so one bad file never stops the server from starting for everyone else
+function readSafe(file, rel) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    console.error(`Can't read ${rel}: ${e.message}`);
+    try { fs.copyFileSync(file, file + '.damaged-' + Date.now()); } catch (_) {}
+    const bdir = path.join(DATA_DIR, 'backups');
+    const days = fs.existsSync(bdir) ? fs.readdirSync(bdir).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)).sort().reverse() : [];
+    for (const day of days) {
+      try { const d = JSON.parse(fs.readFileSync(path.join(bdir, day, rel), 'utf8')); console.error(`Restored ${rel} from the ${day} backup.`); return d; } catch (_) {}
+    }
+    console.error(`No usable backup of ${rel}; it was left out.`);
+    return null;
+  }
+}
 function load() {
   fs.mkdirSync(WS_DIR, { recursive: true });
-  if (fs.existsSync(DIR_FILE)) DIR = Object.assign(DIR, JSON.parse(fs.readFileSync(DIR_FILE, 'utf8')));
+  if (fs.existsSync(DIR_FILE)) { const dd = readSafe(DIR_FILE, 'directory.json'); if (dd) DIR = Object.assign(DIR, dd); }
   for (const f of fs.readdirSync(WS_DIR)) {
     if (!/^w[0-9a-f]+\.json$/.test(f)) continue;
-    const d = JSON.parse(fs.readFileSync(path.join(WS_DIR, f), 'utf8'));
+    const d = readSafe(path.join(WS_DIR, f), path.join('ws', f));
+    if (!d) continue; // unreadable and no backup: leave it out instead of stopping every other company
     d.keys = d.keys || {};
     WS.set(f.slice(0, -5), { id: f.slice(0, -5), d });
   }
@@ -92,7 +108,7 @@ function load() {
   }
 }
 
-// Daily backup of everything, keeps 14 days.
+// Backup of everything into a folder per day (refreshed every 6 hours), keeps 14 days.
 function backup() {
   try {
     const dir = path.join(DATA_DIR, 'backups', new Date().toISOString().slice(0, 10));
@@ -106,7 +122,13 @@ function backup() {
 
 // ---------- items in the current workspace ----------
 const item = k => { const x = D().items[k]; return x && !x.del ? x.v : undefined; };
-function put(k, v, del) { const d = D(); d.rev++; d.items[k] = del ? { rev: d.rev, del: true } : { rev: d.rev, v }; }
+let putHook = null; // told about every saved change: (key, value before, value after or null)
+const onPut = fn => { putHook = fn; };
+function put(k, v, del) {
+  const d = D(), old = d.items[k], before = old && !old.del ? old.v : null;
+  d.rev++; d.items[k] = del ? { rev: d.rev, del: true } : { rev: d.rev, v };
+  if (putHook) try { putHook(k, before, del ? null : v, !!del); } catch (e) { console.error('change hook failed:', e.message); }
+}
 const keysOf = pre => Object.keys(D().items).filter(k => k.startsWith(pre) && !D().items[k].del);
 const users = () => keysOf('users/').map(k => D().items[k].v);
 const userByEmail = em => users().find(u => (u.email || '').toLowerCase() === String(em || '').trim().toLowerCase());
@@ -157,7 +179,7 @@ function makeUser(o) {
   const u = {
     id, name: o.name, email: o.email.toLowerCase(), role: o.role, team: o.team || 'General', title: o.title || '',
     c: COLORS[users().length % COLORS.length], status: 'Active', tz: o.tz || 'Asia/Kolkata', mobile: '', phone: '', empId: '',
-    reports: '', joined: new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }), loc: '', emName: '', emPhone: '',
+    reports: o.reports || '', joined: new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }), loc: '', emName: '', emPhone: '',
     bday: '', img: '', waOpt: false
   };
   if (o.google) u.google = o.google;
@@ -230,11 +252,33 @@ setInterval(() => {
 const cfg = (k, dflt) => { const v = item('cfg/' + k); return v === undefined ? dflt : v; };
 const U = id => item('users/' + id);
 function rulesFor() { return { rules: cfg('rules', []), deptPrivate: cfg('deptPrivate', true), defScope: cfg('defScope', 'own'), ownerAll: cfg('ownerAll', true) }; }
+// ---------- reporting lines ----------
+// someone's manager: who they picked as "reports to", else their department's lead, else the owner
+// departments are the backbone: Owner → each department's team lead → that department's members
+const deptLead = team => { const d = item('depts/' + team), l = d && d.lead && U(d.lead); return l && l.status === 'Active' ? l : null; };
+// may this person sit under that one? only inside the same department, never under an owner, team leads always report to the owner
+const validBoss = (u, b) => !!u && !!b && b.id !== u.id && b.status === 'Active' && b.role !== 'Owner' && u.role === 'Member' && b.team === u.team && (deptLead(u.team) || {}).id !== u.id;
+function bossOf(u) {
+  if (!u || u.role === 'Owner') return null;
+  const owner = users().find(x => x.role === 'Owner' && x.status === 'Active' && x.id !== u.id) || null;
+  const dl = deptLead(u.team);
+  if (u.role !== 'Member' || (dl && dl.id === u.id)) return owner;
+  const b = u.reports && U(u.reports);
+  if (validBoss(u, b)) return b;
+  return dl || owner;
+}
+// everyone above someone, nearest first (stops on loops)
+function chainUp(u) {
+  const out = [], seen = new Set([u && u.id]);
+  for (let b = bossOf(u); b && !seen.has(b.id); b = bossOf(b)) { seen.add(b.id); out.push(b.id); }
+  return out;
+}
+const isUnder = (bossId, u) => !!u && chainUp(u).includes(bossId);
 function canSeeUser(me, uid) {
   const R = rulesFor(), a = me, b = U(uid);
   if (!b) return false;
   const match = (x, id) => x === id || x === 'team:' + (U(id) || {}).team || x === 'all';
-  const direct = b.reports === a.id || a.reports === b.id; // the reporting line: a lead and the people who report to them
+  const direct = isUnder(a.id, b) || (bossOf(a) || {}).id === b.id; // the reporting line: everyone below you, and your own manager
   const dept = me.id === uid || a.role === 'Owner' || !R.deptPrivate || direct || (a.role === 'Lead' ? (b.team === a.team || b.role !== 'Member') : (b.team === a.team || b.role === 'Owner'));
   return dept || R.rules.some(r => match(r.viewer, me.id) && match(r.target, uid));
 }
@@ -250,8 +294,8 @@ function canSeeTask(me, t) {
 }
 
 module.exports = {
-  DATA_DIR, run, enter, ctx, D, wsId, get DIR() { return DIR; }, WS, load, backup, save, saveDir, saveWs, saveAll, newWorkspace,
+  DATA_DIR, run, enter, ctx, D, onPut, wsId, get DIR() { return DIR; }, WS, load, backup, save, saveDir, saveWs, saveAll, newWorkspace,
   deleteWorkspace, DATA_DIR, item, put, keysOf, users, userByEmail, wsName, rnd, sha, hashPw, checkPw, clean, scrub, safeText, safeUrl, validEmail, COLORS, makeUser, createCompany,
   SESSION_DAYS, newSession, sessionFrom, endSessionsOf, makeToken, findToken, dropTokens,
-  cfg, U, canSeeUser, canSeeProj, canSeeTask, projMeta, inProj,
+  cfg, U, bossOf, chainUp, isUnder, deptLead, validBoss, canSeeUser, canSeeProj, canSeeTask, projMeta, inProj,
 };
