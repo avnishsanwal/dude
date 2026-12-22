@@ -1,0 +1,59 @@
+name: Windows app
+
+on:
+  push:
+    branches: [main, windows-app]
+    paths: ['windows/**', '.github/workflows/windows.yml', 'package.json']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Build the app, two test versions and their installers
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $v = (Get-Content package.json | ConvertFrom-Json).version
+          cd windows
+          function Build($ver, $dir, $test) {
+            dotnet build Dude.csproj -c Release -p:Version=$ver -p:TestHooks=$test -o build/$dir --no-incremental -v q -nologo
+            if ($LASTEXITCODE) { exit 1 }
+            $id = if ($test -eq 'true') { @('/DId=DudeTest', '/DName=Dude Test') } else { @() }
+            & $iscc /Q "/DVer=$ver" "/DSrc=build\$dir" "/Oout\$dir" @id setup.iss
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          Build $v real false
+          Build 1.1.9 new true
+          Build 1.1.8 old true
+          Get-ChildItem out -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
+      - name: Use the app like a person would
+        id: app
+        run: mkdir shots -Force | Out-Null; node windows/test/app.mjs windows/build/old/Dude.exe shots
+      - name: Install, update and uninstall
+        if: success() || steps.app.outcome == 'failure'
+        run: node windows/test/update.mjs windows/out/old/DudeTest-Setup.exe windows/out/new/DudeTest-Setup.exe windows/out/real/Dude-Setup.exe shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dude-Setup
+          path: windows/out/real/Dude-Setup.exe
+          if-no-files-found: error

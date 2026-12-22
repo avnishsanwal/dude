@@ -4,3 +4,9 @@ node_modules/
 .DS_Store
 data/
 mac/build/
+windows/build/
+windows/out/
+windows/obj/
+windows/bin/
+windows/release/
+shots/
