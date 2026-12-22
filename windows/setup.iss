@@ -1,4 +1,4 @@
-; Dude's installer, made with Inno Setup: iscc /DVer=1.2.3 /DSrc=<folder with Dude.exe> setup.iss
+; Dude's installer, made with Inno Setup: iscc /DDudeVer=1.2.3 /DSrc=<folder with Dude.exe> setup.iss
 ; Installs for the person who runs it, so it never asks for an administrator password.
 #ifndef Id
   #define Id "Dude"
@@ -9,11 +9,11 @@
 [Setup]
 AppId={#Id}-DudeHub
 AppName={#Name}
-AppVersion={#Ver}
-AppVerName={#Name} {#Ver}
+AppVersion={#DudeVer}
+AppVerName={#Name} {#DudeVer}
 AppPublisher=DudeHub Digital
 AppPublisherURL=https://project.dudehub.in
-VersionInfoVersion={#Ver}
+VersionInfoVersion={#DudeVer}
 DefaultDirName={localappdata}\Programs\{#Name}
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes

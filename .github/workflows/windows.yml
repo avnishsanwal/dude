@@ -21,8 +21,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
       - name: Build the app, two test versions and their installers
         run: |
           $ErrorActionPreference = 'Stop'
@@ -34,26 +32,55 @@ jobs:
             dotnet build Dude.csproj -c Release -p:Version=$ver -p:TestHooks=$test -o build/$dir --no-incremental -v q -nologo
             if ($LASTEXITCODE) { exit 1 }
             $id = if ($test -eq 'true') { @('/DId=DudeTest', '/DName=Dude Test') } else { @() }
-            & $iscc /Q "/DVer=$ver" "/DSrc=build\$dir" "/Oout\$dir" @id setup.iss
+            & $iscc /Q "/DDudeVer=$ver" "/DSrc=build\$dir" "/Oout\$dir" @id setup.iss
             if ($LASTEXITCODE) { exit 1 }
           }
           Build $v real false
           Build 1.1.9 new true
           Build 1.1.8 old true
           Get-ChildItem out -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
-      - name: Use the app like a person would
-        id: app
-        run: mkdir shots -Force | Out-Null; node windows/test/app.mjs windows/build/old/Dude.exe shots
-      - name: Install, update and uninstall
-        if: success() || steps.app.outcome == 'failure'
-        run: node windows/test/update.mjs windows/out/old/DudeTest-Setup.exe windows/out/new/DudeTest-Setup.exe windows/out/real/Dude-Setup.exe shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: screenshots
-          path: shots
       - uses: actions/upload-artifact@v4
         with:
           name: Dude-Setup
           path: windows/out/real/Dude-Setup.exe
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-builds
+          path: |
+            windows/build/old
+            windows/out
+          retention-days: 3
+
+  test:
+    name: Test (${{ matrix.part }})
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [app, update]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-builds
+          path: windows
+      - run: mkdir shots
+      - name: Use the app like a person would
+        if: matrix.part == 'app'
+        run: node windows/test/app.mjs windows/build/old/Dude.exe shots
+      - name: Install, update and uninstall
+        if: matrix.part == 'update'
+        run: node windows/test/update.mjs windows/out/old/DudeTest-Setup.exe windows/out/new/DudeTest-Setup.exe windows/out/real/Dude-Setup.exe shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.part }}
+          path: shots
