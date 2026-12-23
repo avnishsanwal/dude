@@ -19,6 +19,7 @@ const MAX_BODY = 8 * 1024 * 1024; // profile photos are stored inline
 const G_ID = process.env.GOOGLE_CLIENT_ID || '', G_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const ALLOW_SIGNUP = process.env.ALLOW_SIGNUP !== '0';
+const MAX_WORKSPACES = +process.env.MAX_WORKSPACES || 100; // most new workspaces this server will create; 0 removes the limit
 const PLATFORM_ADMINS = (process.env.PLATFORM_ADMINS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
 // links in emails use PUBLIC_URL. Without it, the first address the server was opened on is remembered, so a
 // forged Host header can't make a reset or invite email point somewhere else
@@ -177,12 +178,23 @@ function uploadFile(req, res, url) {
   });
   out.on('error', () => { if (!failed) { failed = true; send(res, 500, { error: 'Couldn’t save the file. Try again.' }); } });
 }
+// a file belongs to whoever uploaded it, or to anyone who can see a task it's attached to
+function canSeeFile(u, id) {
+  for (const k of C.keysOf('tasks/')) {
+    const t = item(k);
+    if (!t || !C.canSeeTask(u, t)) continue;
+    if ((t.files || []).some(f => f && f.id === id)) return true;
+    if ((t.cmts || []).some(c => (c.files || []).some(f => f && f.id === id))) return true;
+  }
+  return false;
+}
 function downloadFile(req, res, id, url) {
   const u = sessionUser(req);
   if (!u) return send(res, 401, { error: 'Sign in first.' });
   const f = path.join(filesDir(), id);
   let meta;
   try { meta = JSON.parse(fs.readFileSync(f + '.meta', 'utf8')); } catch (e) { return send(res, 404, { error: 'File not found.' }); }
+  if (meta.by !== u.id && !canSeeFile(u, id)) return send(res, 404, { error: 'File not found.' }); // not yours, and on no task you can see
   const inline = /^image\/(png|jpe?g|gif|webp)$|^application\/pdf$/.test(meta.type) && url.searchParams.get('dl') !== '1';
   res.writeHead(200, {
     'Content-Type': meta.type, 'Content-Length': meta.size, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff',
@@ -631,6 +643,7 @@ function applyChange(u, c) {
   const k = String(c.k || '');
   // department names are typed by people ("Sales Department", "R&D"), so they may hold spaces and punctuation
   if (!/^[a-z]+\/[\w.|:@-]{1,120}$/.test(k) && !/^depts\/[^\x00-\x1f<>"\/\\]{1,40}$/.test(k)) return false;
+  if (!/^(users|squads|invites|joinreq|tasks|notifs|acts|plan|depts|proj|req|tpl|ann|pm|seq|ws|cfg|att)\//.test(k)) return false; // only the app's own collections, never a made-up key
   if (!c.del && (c.v === undefined || JSON.stringify(c.v).length > 400000)) return false;
   const ok = mayWrite(u, k, c.v, !!c.del);
   if (!ok) return false;
@@ -1044,6 +1057,8 @@ async function api(req, res, url) {
       let u;
       if (b.choice === 'new') {
         if (!ALLOW_SIGNUP) return send(res, 403, { error: 'New sign-ups are closed. Join a workspace you were invited to.' });
+        if (MAX_WORKSPACES && C.WS.size >= MAX_WORKSPACES) return send(res, 503, { error: 'This Dude server isn’t taking new workspaces right now.' });
+        if (limited(req, 'newws', 5, 24 * 36e5)) return send(res, 429, { error: 'Too many new workspaces from your network today. Try again tomorrow.' });
         u = C.createCompany({ email: x.email, pwHash: x.pw, google: x.google, name: x.name, onboard: true });
         console.log(`New workspace: ${C.wsName()} (${C.wsId()})`);
       } else {
@@ -1109,7 +1124,7 @@ async function api(req, res, url) {
     const found = enterByEmail(b.email);
     const u = found ? userByEmail(b.email) : null;
     const ok = checkPw(String(b.password || ''), u && C.D().creds[u.id]);
-    if (!u || !ok) return send(res, 401, { error: u && !C.D().creds[u.id] && u.google ? 'This account signs in with Google. Use Continue with Google.' : 'Wrong email or password.' });
+    if (!u || !ok) return send(res, 401, { error: 'Wrong email or password. If you created your account with Google, use Continue with Google.' });
     if (u.status !== 'Active') return send(res, 403, { error: 'This account is deactivated. Ask your workspace owner.' });
     startSession(req, res, u.id);
     return send(res, 200, { me: u.id });
@@ -1422,6 +1437,7 @@ async function google(req, res, url) {
     }
     if (!u) {
       if (!ALLOW_SIGNUP) return no( `There’s no Dude account for ${email}. Ask your workspace owner to invite you.`);
+      if (MAX_WORKSPACES && C.WS.size >= MAX_WORKSPACES) return no('This Dude server isn’t taking new workspaces right now.');
       // a brand-new person: one click makes their organization; they fill in the details on the next screens
       u = C.createCompany({ company: st.company, name: clean(claims.name, 60), email, google: claims.sub, onboard: true });
       console.log(`New workspace (Google): ${C.wsName()} (${C.wsId()})`);

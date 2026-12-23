@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 1.2.2 (2026-12-23)
+
+### Security
+- Task file downloads now need you to have uploaded the file or be able to see a task it's attached to.
+- The sync endpoint only accepts the app's own kinds of data, not made-up keys.
+- The sign-in error no longer reveals whether an email has an account.
+- A server-wide limit on how many workspaces can be created (`MAX_WORKSPACES`, default 100), with a daily per-network cap on new ones.
+
 ## 1.2.1 (2026-12-22)
 
 ### Changed
