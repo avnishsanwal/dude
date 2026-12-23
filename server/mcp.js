@@ -12,7 +12,7 @@ const P = require('./pages');
 
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const SERVER = { name: 'dude', title: 'Dude (tasks, projects and attendance)', version: '1.2.2' };
+const SERVER = { name: 'dude', title: 'Dude (tasks, projects and attendance)', version: '1.2.3' };
 const SCOPES = ['dude.read', 'dude.write'];
 const ACCESS_TTL = 3600, REFRESH_TTL = 60 * 864e5, CODE_TTL = 6e5;
 const RATE = 120;

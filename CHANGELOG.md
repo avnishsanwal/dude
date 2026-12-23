@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 1.2.3 (2026-12-23)
+
+### Changed
+- Reports and the People directory are now owner and team-lead only by default. A team lead sees their own department; the owner sees every team lead and their members.
+- In Members & teams, the owner (and a team lead, for their own members) can switch Reports or People on for a member. It is off until granted. A member given Reports sees only their own attendance, tasks and score.
+
 ## 1.2.2 (2026-12-23)
 
 ### Security

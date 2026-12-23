@@ -676,6 +676,8 @@ function applyChange(u, c) {
   if (ok === 'self' || ok === 'lead-edit' || ok === 'keep-owner') {
     v = Object.assign({}, v);
     for (const f of ['id', 'role', 'status', 'email', 'shift', 'cal']) v[f] = before[f]; // shifts are set by owners; calendar links by the server // own profile yes; access, status and sign-in email no
+    // only owners, and a team lead for a member of their own department, grant Reports/People; nobody grants it to themselves
+    if (!(ok === 'lead-edit' && before.role === 'Member' && (before.team === u.team || before.reports === u.id))) { v.canReports = before.canReports; v.canPeople = before.canPeople; }
     if (ok === 'self') v.team = before.team;
     if (ok === 'lead-edit') v.team = before.team; // only owners move people between departments
     // who reports to whom: owners change anyone; team leads arrange the members of their own department
@@ -686,6 +688,7 @@ function applyChange(u, c) {
     if (ok === 'keep-owner') v.role = 'Owner';
   }
   if (k.startsWith('users/')) {
+    v.canReports = !!v.canReports; v.canPeople = !!v.canPeople; // always a clean boolean
     // "reports to" must point at an active team lead or owner, never at themselves
     if (v.reports) { const boss = item('users/' + v.reports); if (!C.validBoss(v, boss) || C.isUnder(v.id, boss)) v.reports = ''; } // same department only, and no loops
     if (v.status !== 'Active') C.endSessionsOf(v.id);
@@ -1217,6 +1220,7 @@ async function api(req, res, url) {
     return send(res, 200, { items: readAudit(C.wsId(), url.searchParams.get('m') || new Date().toISOString().slice(0, 7)) });
   }
   if (p === '/api/insights' && m === 'GET') {
+    if (me.role === 'Member' && !me.canReports) return send(res, 403, { error: 'Reports are for the owner, team leads and members they’ve given access.' });
     const today = todayKey(), from = url.searchParams.get('from'), to = url.searchParams.get('to');
     if (!DAY.test(from || '') || !DAY.test(to || '')) return send(res, 400, { error: 'Pick a period.' });
     return send(res, 200, { time: timeReport(me, from, to), care: me.role === 'Member' ? [] : careList(me, today) });
